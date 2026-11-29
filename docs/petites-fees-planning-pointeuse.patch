@@ -1,0 +1,491 @@
+From 8ca5b1a305017ab189ce7f4d5e25f8751891ca87 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 29 Nov 2026 12:30:07 +0000
+Subject: [PATCH] =?UTF-8?q?Planning=20envoy=C3=A9=20aussi=20=C3=A0=20la=20?=
+ =?UTF-8?q?Pointeuse=20(projet=20pointeuse-ldpr)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Chaque pointeuse dont la clé est configurée reçoit les passages confirmés :
+POINTEUSE_SERVICE_ACCOUNT (Pointeuse LPF) et POINTEUSE_LDPR_SERVICE_ACCOUNT (Pointeuse).
+Lien lieu → chantier retenu par pointeuse (pointeuseLdprChantierId), notifications
+d'équipe par nom de profil, fiches de contrôle lues dans les deux pointeuses.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01H5xxbgPYzjUJCfTJ1QpVco
+---
+ .github/workflows/automation.yml     |   1 +
+ .github/workflows/sync-pointeuse.yml |   5 +-
+ README.md                            |   1 +
+ scripts/automation.ts                | 105 +++++++++++++++------------
+ scripts/lib/pointeuse.ts             |  75 ++++++++++++-------
+ scripts/sync-pointeuse.ts            |  28 ++++---
+ src/app/admin/parametres/page.tsx    |   2 +-
+ src/lib/types.ts                     |   1 +
+ 8 files changed, 132 insertions(+), 86 deletions(-)
+
+diff --git a/.github/workflows/automation.yml b/.github/workflows/automation.yml
+index 8ff2dd4..a80a1fa 100644
+--- a/.github/workflows/automation.yml
++++ b/.github/workflows/automation.yml
+@@ -32,6 +32,7 @@ jobs:
+           TZ: Europe/Brussels
+           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+           POINTEUSE_SERVICE_ACCOUNT: ${{ secrets.POINTEUSE_SERVICE_ACCOUNT }}
++          POINTEUSE_LDPR_SERVICE_ACCOUNT: ${{ secrets.POINTEUSE_LDPR_SERVICE_ACCOUNT }}
+           APP_URL: ${{ vars.APP_URL || format('https://{0}.github.io/{1}', github.repository_owner, github.event.repository.name) }}
+           SMTP_USER: ${{ secrets.SMTP_USER }}
+           SMTP_PASS: ${{ secrets.SMTP_PASS }}
+diff --git a/.github/workflows/sync-pointeuse.yml b/.github/workflows/sync-pointeuse.yml
+index 689927a..a40644a 100644
+--- a/.github/workflows/sync-pointeuse.yml
++++ b/.github/workflows/sync-pointeuse.yml
+@@ -1,5 +1,5 @@
+-# Envoi immédiat du planning vers la Pointeuse LPF (l'automatisation le fait une fois par jour, vers 19 h).
+-name: Envoyer le planning à la pointeuse
++# Envoi immédiat du planning vers les pointeuses (Pointeuse LPF et Pointeuse ; l'automatisation le fait une fois par jour, vers 19 h).
++name: Envoyer le planning aux pointeuses
+ 
+ on:
+   workflow_dispatch:
+@@ -25,4 +25,5 @@ jobs:
+           TZ: Europe/Brussels
+           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+           POINTEUSE_SERVICE_ACCOUNT: ${{ secrets.POINTEUSE_SERVICE_ACCOUNT }}
++          POINTEUSE_LDPR_SERVICE_ACCOUNT: ${{ secrets.POINTEUSE_LDPR_SERVICE_ACCOUNT }}
+         run: npx tsx scripts/sync-pointeuse.ts ${{ inputs.simulation && '--dry-run' || '' }}
+diff --git a/README.md b/README.md
+index b5eebb9..be7b591 100644
+--- a/README.md
++++ b/README.md
+@@ -7,6 +7,7 @@ pour **Les Petites Fées**, service de nettoyage à Marche-en-Famenne.
+ - **Gestionnaires** : tableau de bord, calendrier global (mois / semaine / liste), validation des demandes en masse, alertes de fin de mois, synchronisation Airbnb / Booking (iCal), tarifs au forfait ou à l'heure, linge & stock, journal des e-mails.
+ - **Automatique** : relances des clients le 20 et le 25 du mois, e-mails de confirmation / refus / changement de date.
+ - **Fiches de contrôle** : la fiche remplie sur place dans la Pointeuse LPF (modèles A1, A2, B1, G1 dans `scripts/fiches/`) part en PDF avec le mail « Nettoyage effectué » du soir, pour les gîtes comme pour les bureaux et autres lieux qui en ont une.
++- **Pointeuses** : les passages confirmés partent chaque soir vers la Pointeuse LPF (secret `POINTEUSE_SERVICE_ACCOUNT`, projet pointeuse-lpf) et vers la Pointeuse avec profils (secret `POINTEUSE_LDPR_SERVICE_ACCOUNT`, projet pointeuse-ldpr). Une pointeuse sans clé est simplement ignorée.
+ - **PWA** : s'installe sur téléphone comme une application, consultable même avec un réseau faible.
+ 
+ Hébergé sur **GitHub Pages** (gratuit) · données dans **Firebase Firestore** (région Belgique) · automatisations par **GitHub Actions**.
+diff --git a/scripts/automation.ts b/scripts/automation.ts
+index 5304dd6..e2bb2b5 100644
+--- a/scripts/automation.ts
++++ b/scripts/automation.ts
+@@ -6,7 +6,7 @@
+  *  5. Synchronisation iCal Airbnb / Booking (toutes les heures, ou sur demande)
+  *  6. Relances de fin de mois (jours configurés dans les paramètres)
+  *  7. Passages réguliers : création des prochaines dates (toujours 4 mois à l'avance)
+- *  8. Envoi du planning vers la Pointeuse LPF (toutes les heures, si la clé est configurée)
++ *  8. Envoi du planning vers les pointeuses (Pointeuse LPF et Pointeuse, une fois par jour, si leur clé est configurée)
+  *
+  * Usage local : FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 npm run automation
+  */
+@@ -18,7 +18,7 @@ import { APP_URL, send, sendSms, type Attachment } from "./lib/mailer";
+ import { adminRequestsEmail, adminSignupEmail, doneSummaryEmail, inviteEmail, ownerUpdateEmail, reminderEmail } from "./lib/emails";
+ import { MAX_ICS_BYTES, isReservation, parseIcs, safeFeedUrl } from "./lib/ical";
+ import { extendAll } from "./lib/recurrences";
+-import { initPointeuse, syncPointeuse } from "./lib/pointeuse";
++import { configuredPointeuses, initPointeuse, syncPointeuse, type PointeuseTarget } from "./lib/pointeuse";
+ import { FICHES_COLLECTION, estValidee, ficheId, nomFichierPdf, remplirPdf, type FicheControle } from "./lib/fiches-controle";
+ import { DEFAULT_SETTINGS, type Gite, type Mission, type Profile, type Settings } from "../src/lib/types";
+ import { addDays, currentPeriod, formatDate, periodBounds, periodLabel, shiftPeriod, toISODate, todayISO } from "../src/lib/format";
+@@ -123,22 +123,31 @@ async function notifyOwners(s: Settings, people: Map<string, Profile>) {
+ }
+ 
+ /* ---------------- 4. Résumé du soir : nettoyages effectués (+ fiches de contrôle) ---------------- */
+-/** Base de la pointeuse pour lire les fiches de contrôle, ou null (clé absente ou abîmée : mail sans fiche) */
+-function pointeuseOuNull(): Firestore | null {
+-  try { return initPointeuse(); } catch (e) { console.error("Fiches de contrôle : pointeuse injoignable :", e); return null; }
++/** Bases des pointeuses pour lire les fiches de contrôle (clé absente ou abîmée : ignorée, mail sans fiche) */
++type PointeuseDb = { target: PointeuseTarget; pt: Firestore };
++function pointeusesJoignables(): PointeuseDb[] {
++  const out: PointeuseDb[] = [];
++  for (const target of configuredPointeuses()) {
++    try { const pt = initPointeuse(target); if (pt) out.push({ target, pt }); } catch (e) { console.error(`Fiches de contrôle : ${target.label} injoignable :`, e); }
++  }
++  return out;
+ }
+ 
+-/** Fiche de contrôle validée du passage (remplie dans la pointeuse), ou null */
+-async function ficheDuPassage(pt: Firestore | null, m: Mission, g?: Gite & { pointeuseChantierId?: string }): Promise<FicheControle | null> {
+-  if (!pt || !g?.pointeuseChantierId) return null;
+-  try {
+-    const snap = await pt.collection(FICHES_COLLECTION).doc(ficheId(g.pointeuseChantierId, m.date)).get();
+-    const f = snap.exists ? { id: snap.id, ...snap.data() } : null;
+-    return estValidee(f) ? f : null;
+-  } catch (e) {
+-    console.error(`Fiche de contrôle de ${m.date} ${g.name} :`, e);
+-    return null;
++/** Fiche de contrôle validée du passage (remplie dans une des pointeuses), ou null */
++async function ficheDuPassage(pts: PointeuseDb[], m: Mission, g?: Gite): Promise<{ fiche: FicheControle; pt: Firestore } | null> {
++  if (!g) return null;
++  for (const { target, pt } of pts) {
++    const chantierId = g[target.link];
++    if (!chantierId) continue;
++    try {
++      const snap = await pt.collection(FICHES_COLLECTION).doc(ficheId(chantierId, m.date)).get();
++      const f = snap.exists ? { id: snap.id, ...snap.data() } : null;
++      if (estValidee(f)) return { fiche: f, pt };
++    } catch (e) {
++      console.error(`Fiche de contrôle de ${m.date} ${g.name} (${target.label}) :`, e);
++    }
+   }
++  return null;
+ }
+ 
+ async function notifyDone(s: Settings, people: Map<string, Profile>) {
+@@ -148,16 +157,16 @@ async function notifyDone(s: Settings, people: Map<string, Profile>) {
+   await db.doc("settings/main").set({ lastDoneSummaryRun: todayISO() }, { merge: true });
+   if (snap.empty) return 0;
+   const gites = await giteMap();
+-  const pt = pointeuseOuNull();
++  const pts = pointeusesJoignables();
+   // Gîtes : toujours annoncés. Autres lieux (bureaux, appartements…) : seulement avec une fiche de contrôle validée.
+-  const groups = new Map<string, { m: Mission; fiche: FicheControle | null }[]>();
++  const groups = new Map<string, { m: Mission; fiche: FicheControle | null; pt: Firestore | null }[]>();
+   for (const d of snap.docs) {
+     const m = { id: d.id, ...d.data() } as Mission;
+     const g = gites.get(m.giteId);
+     if (m.status !== "DONE" || !g) continue;
+-    const fiche = await ficheDuPassage(pt, m, g);
+-    if (g.kind !== "GITE" && !fiche) continue;
+-    groups.set(m.ownerEmail, [...(groups.get(m.ownerEmail) ?? []), { m, fiche }]);
++    const found = await ficheDuPassage(pts, m, g);
++    if (g.kind !== "GITE" && !found) continue;
++    groups.set(m.ownerEmail, [...(groups.get(m.ownerEmail) ?? []), { m, fiche: found?.fiche ?? null, pt: found?.pt ?? null }]);
+   }
+   let sent = 0;
+   for (const [email, items] of groups) {
+@@ -165,12 +174,12 @@ async function notifyDone(s: Settings, people: Map<string, Profile>) {
+     if (!p || !p.active || !p.notifyEmail) continue;
+     items.sort((a, b) => a.m.date.localeCompare(b.m.date));
+     const attachments: Attachment[] = [];
+-    const jointes: FicheControle[] = [];
+-    for (const { fiche } of items) {
+-      if (!fiche) continue;
++    const jointes: { fiche: FicheControle; pt: Firestore }[] = [];
++    for (const { fiche, pt } of items) {
++      if (!fiche || !pt) continue;
+       try {
+         attachments.push({ filename: nomFichierPdf(fiche), content: Buffer.from(await remplirPdf(fiche)), contentType: "application/pdf" });
+-        jointes.push(fiche);
++        jointes.push({ fiche, pt });
+       } catch (e) {
+         console.error(`PDF de la fiche ${fiche.id} :`, e);
+       }
+@@ -179,8 +188,8 @@ async function notifyDone(s: Settings, people: Map<string, Profile>) {
+     const status = await send(db, p.email, subject, mail, s, kind, undefined, attachments);
+     sent++;
+     // La pointeuse affiche « Envoyée au client » sur la fiche
+-    if (status === "SENT" && pt) {
+-      for (const f of jointes) {
++    if (status === "SENT") {
++      for (const { fiche: f, pt } of jointes) {
+         await pt.collection(FICHES_COLLECTION).doc(f.id!).update({ envoyeeLe: now(), envoyeeA: p.email })
+           .catch((e) => console.error(`Fiche ${f.id} : envoi non noté :`, e));
+       }
+@@ -319,28 +328,34 @@ async function monthlyReminders(s: Settings, people: Map<string, Profile>) {
+   return results;
+ }
+ 
+-/* ---------------- 8. Pointeuse LPF ---------------- */
++/* ---------------- 8. Pointeuses (Pointeuse LPF et Pointeuse) ---------------- */
+ async function pointeuse(force: boolean) {
+-  if (!process.env.POINTEUSE_SERVICE_ACCOUNT && !process.env.POINTEUSE_EMULATOR) return null;
+-  // Tout est dans le try : une clé de la pointeuse abîmée ne doit jamais bloquer les e-mails ni l'iCal
+-  try {
+-    const last = (await db.doc("settings/main").get()).data()?.lastPointeuseRun as string | undefined;
+-    // Une fois par jour, au premier passage après 19 h (les pointages de la journée sont finis), sauf envoi forcé
+-    const doneToday = !!last && toISODate(new Date(last)) === todayISO();
+-    if (!force && (doneToday || new Date().getHours() < POINTEUSE_HOUR)) return null;
+-    const pt = initPointeuse();
+-    if (!pt) return null;
+-    const r = await syncPointeuse(db, pt);
+-    await db.doc("settings/main").set({ lastPointeuseRun: now(), pointeuseError: null }, { merge: true });
+-    if (r.created || r.updated || r.deleted || r.newChantiers.length || r.fiches.length) {
+-      await db.collection("activity").add({ at: now(), by: "Pointeuse", message: `Planning envoyé : ${r.created} ajouté(s), ${r.updated} modifié(s), ${r.deleted} retiré(s)${r.newChantiers.length ? ` · nouveaux chantiers : ${r.newChantiers.join(", ")}` : ""}${r.fiches.length ? ` · ${r.fiches.length} fiche(s) chantier complétée(s)` : ""}` });
++  const targets = configuredPointeuses();
++  if (!targets.length) return null;
++  const last = (await db.doc("settings/main").get()).data()?.lastPointeuseRun as string | undefined;
++  // Une fois par jour, au premier passage après 19 h (les pointages de la journée sont finis), sauf envoi forcé
++  const doneToday = !!last && toISODate(new Date(last)) === todayISO();
++  if (!force && (doneToday || new Date().getHours() < POINTEUSE_HOUR)) return null;
++  const results: Record<string, object> = {};
++  const errors: string[] = [];
++  // Chaque pointeuse dans son propre try : une clé abîmée ne bloque ni l'autre pointeuse, ni les e-mails, ni l'iCal
++  for (const target of targets) {
++    try {
++      const pt = initPointeuse(target);
++      if (!pt) continue;
++      const r = await syncPointeuse(db, pt, false, target);
++      if (r.created || r.updated || r.deleted || r.newChantiers.length || r.fiches.length) {
++        await db.collection("activity").add({ at: now(), by: target.label, message: `Planning envoyé : ${r.created} ajouté(s), ${r.updated} modifié(s), ${r.deleted} retiré(s)${r.newChantiers.length ? ` · nouveaux chantiers : ${r.newChantiers.join(", ")}` : ""}${r.fiches.length ? ` · ${r.fiches.length} fiche(s) chantier complétée(s)` : ""}` });
++      }
++      results[target.key] = { ajoutes: r.created, modifies: r.updated, retires: r.deleted, chantiers: r.newChantiers.length, effectues: r.validated.length };
++    } catch (e) {
++      errors.push(`${target.label} : ${e instanceof Error ? e.message : String(e)}`);
++      console.error(`${target.label} :`, e);
++      results[target.key] = { erreur: true };
+     }
+-    return { ajoutes: r.created, modifies: r.updated, retires: r.deleted, chantiers: r.newChantiers.length, effectues: r.validated.length };
+-  } catch (e) {
+-    await db.doc("settings/main").set({ pointeuseError: (e instanceof Error ? e.message : String(e)).slice(0, 300) }, { merge: true });
+-    console.error("Pointeuse :", e);
+-    return { erreur: true };
+   }
++  await db.doc("settings/main").set({ lastPointeuseRun: now(), pointeuseError: errors.length ? errors.join(" · ").slice(0, 300) : null }, { merge: true });
++  return results;
+ }
+ 
+ /* ---------------- 9. Durées de conservation (RGPD) ---------------- */
+diff --git a/scripts/lib/pointeuse.ts b/scripts/lib/pointeuse.ts
+index f574b91..786811d 100644
+--- a/scripts/lib/pointeuse.ts
++++ b/scripts/lib/pointeuse.ts
+@@ -1,4 +1,5 @@
+-// Envoi du planning vers la Pointeuse LPF (autre projet Firebase : pointeuse-lpf).
++// Envoi du planning vers les pointeuses (autres projets Firebase) : la Pointeuse LPF (pointeuse-lpf)
++// et la Pointeuse avec profils (pointeuse-ldpr). Chacune est envoyée si sa clé est configurée.
+ // Les passages confirmés des Petites Fées deviennent des lignes du planning de la pointeuse
+ // (collection « planning ») ; l'équipe y est toujours assignée par le gestionnaire dans la pointeuse.
+ import { createHash } from "node:crypto";
+@@ -11,18 +12,33 @@ import type { Gite, Mission } from "../../src/lib/types";
+ /** Semaines envoyées à l'avance dans la pointeuse */
+ export const POINTEUSE_WEEKS = 6;
+ 
+-/** Base de la pointeuse, ou null si la clé n'est pas configurée (POINTEUSE_SERVICE_ACCOUNT). */
+-export function initPointeuse(): Firestore | null {
+-  const existing = getApps().find((a) => a.name === "pointeuse");
++/**
++ * Pointeuses qui reçoivent le planning.
++ * - env : secret GitHub avec la clé du compte de service du projet Firebase de la pointeuse ;
++ * - link : champ du lieu (gites/{id}) qui retient le chantier correspondant dans cette pointeuse.
++ */
++export type PointeuseTarget = { key: "lpf" | "ldpr"; label: string; env: string; link: "pointeuseChantierId" | "pointeuseLdprChantierId"; appName: string };
++export const POINTEUSES: PointeuseTarget[] = [
++  { key: "lpf", label: "Pointeuse LPF", env: "POINTEUSE_SERVICE_ACCOUNT", link: "pointeuseChantierId", appName: "pointeuse" },
++  { key: "ldpr", label: "Pointeuse", env: "POINTEUSE_LDPR_SERVICE_ACCOUNT", link: "pointeuseLdprChantierId", appName: "pointeuse-ldpr" },
++];
++
++/** Pointeuses dont la clé est configurée */
++export const configuredPointeuses = () =>
++  POINTEUSES.filter((t) => !!process.env[t.env] || (t.key === "lpf" && !!process.env.POINTEUSE_EMULATOR));
++
++/** Base de la pointeuse, ou null si sa clé n'est pas configurée (POINTEUSE_SERVICE_ACCOUNT par défaut). */
++export function initPointeuse(target: PointeuseTarget = POINTEUSES[0]): Firestore | null {
++  const existing = getApps().find((a) => a.name === target.appName);
+   if (existing) return getFirestore(existing);
+-  const raw = process.env.POINTEUSE_SERVICE_ACCOUNT;
+-  if (process.env.POINTEUSE_EMULATOR) return getFirestore(initializeApp({ projectId: "demo-pointeuse" }, "pointeuse"));
++  const raw = process.env[target.env];
++  if (target.key === "lpf" && process.env.POINTEUSE_EMULATOR) return getFirestore(initializeApp({ projectId: "demo-pointeuse" }, target.appName));
+   if (!raw) return null;
+-  const account = parseServiceAccount(raw);
++  const account = parseServiceAccount(raw, target.env);
+   try {
+-    return getFirestore(initializeApp({ credential: cert(account) }, "pointeuse"));
++    return getFirestore(initializeApp({ credential: cert(account) }, target.appName));
+   } catch (e) {
+-    throw new Error(`Clé POINTEUSE_SERVICE_ACCOUNT abîmée (${describeKeyShape(account.private_key)}). Recollez le fichier .json depuis un ordinateur. Détail : ${e instanceof Error ? e.message : e}`);
++    throw new Error(`Clé ${target.env} abîmée (${describeKeyShape(account.private_key)}). Recollez le fichier .json depuis un ordinateur. Détail : ${e instanceof Error ? e.message : e}`);
+   }
+ }
+ 
+@@ -57,7 +73,7 @@ export function describeKeyShape(key: string): string {
+  * (depuis un téléphone notamment) : retours à la ligne réels dans la clé privée, « \n » doublés,
+  * guillemets typographiques, espaces insécables.
+  */
+-export function parseServiceAccount(raw: string): Record<string, string> {
++export function parseServiceAccount(raw: string, envName = "POINTEUSE_SERVICE_ACCOUNT"): Record<string, string> {
+   let text = raw.trim().replace(/^\uFEFF/, "").replace(/[\u201C\u201D]/g, '"').replace(/\u00A0/g, " ");
+   // Format « anti-téléphone » : le fichier .json entier encodé en base64, sur une seule ligne
+   if (!text.startsWith("{")) {
+@@ -87,12 +103,12 @@ export function parseServiceAccount(raw: string): Record<string, string> {
+     try {
+       data = JSON.parse(fixed);
+     } catch (e) {
+-      throw new Error(`POINTEUSE_SERVICE_ACCOUNT illisible : recollez tout le contenu du fichier .json, de { à } (${e instanceof Error ? e.message : e})`);
++      throw new Error(`${envName} illisible : recollez tout le contenu du fichier .json, de { à } (${e instanceof Error ? e.message : e})`);
+     }
+   }
+   if (typeof data.private_key === "string") data.private_key = repairPrivateKey(data.private_key);
+   if (data.type !== "service_account" || !data.private_key || !data.client_email) {
+-    throw new Error("POINTEUSE_SERVICE_ACCOUNT : ce n'est pas une clé de compte de service Firebase complète (type, private_key, client_email).");
++    throw new Error(`${envName} : ce n'est pas une clé de compte de service Firebase complète (type, private_key, client_email).`);
+   }
+   return data;
+ }
+@@ -187,7 +203,9 @@ export function fichePatch(current: FirebaseFirestore.DocumentData, fiche: Fiche
+  * - Passage déplacé ou annulé : la ligne suit, et l'équipe assignée reçoit la notification habituelle.
+  * - Lieu sans chantier correspondant (même nom, ou nom listé dans « lpfAliases » du chantier) : le chantier y est créé.
+  */
+-export async function syncPointeuse(lpf: Firestore, pt: Firestore, dryRun = false): Promise<PointeuseReport> {
++export async function syncPointeuse(lpf: Firestore, pt: Firestore, dryRun = false, target: PointeuseTarget = POINTEUSES[0]): Promise<PointeuseReport> {
++  type LinkedGite = Gite & Partial<Record<PointeuseTarget["link"], string>>;
++  const linkOf = (g: LinkedGite) => g[target.link];
+   const today = todayISO();
+   const until = addDays(today, POINTEUSE_WEEKS * 7);
+   const t = new Date().toISOString();
+@@ -201,24 +219,29 @@ export async function syncPointeuse(lpf: Firestore, pt: Firestore, dryRun = fals
+     pt.collection("planning").where("date", ">=", today).get(),
+     pt.collection("users").get(),
+   ]);
+-  const gites = new Map(gSnap.docs.map((d) => [d.id, { id: d.id, ...d.data() } as Gite & { pointeuseChantierId?: string }]));
++  const gites = new Map(gSnap.docs.map((d) => [d.id, { id: d.id, ...d.data() } as LinkedGite]));
+   // lpfAliases : autres noms du chantier côté Petites Fées (ex. « EVERCAR » dans la pointeuse = « Evercare » chez LPF)
+   const chantiers: PtChantier[] = cSnap.docs.map((d) => ({
+     id: d.id, name: String(d.data().name ?? ""), status: d.data().status as string,
+     aliases: (Array.isArray(d.data().lpfAliases) ? d.data().lpfAliases : []).map(String) as string[],
+     data: d.data(),
+   }));
+-  const userIdByName = new Map(uSnap.docs.map((d) => [String(d.data().displayName ?? ""), d.id]));
++  // Nom (ou nom d'un profil : un compte de la Pointeuse peut avoir plusieurs profils) → compte, pour la notification d'équipe
++  const userIdByName = new Map<string, string>();
++  for (const d of uSnap.docs) {
++    const names = [String(d.data().displayName ?? ""), ...(Array.isArray(d.data().profiles) ? d.data().profiles.map(String) : [])];
++    for (const n of names) if (n && !userIdByName.has(n)) userIdByName.set(n, d.id);
++  }
+ 
+   // Lieu des Petites Fées → chantier de la pointeuse (lien mémorisé sur le lieu, sinon même nom).
+   // La fiche du chantier reprend les données du lieu (adresse, propriétaire, durée, accès…).
+   const chantierFor = new Map<string, { id: string; name: string }>();
+   // create = false : seulement compléter une fiche existante (jamais de nouveau chantier pour un lieu sans passage)
+-  async function resolve(g: Gite & { pointeuseChantierId?: string }): Promise<{ id: string; name: string }>;
+-  async function resolve(g: Gite & { pointeuseChantierId?: string }, create: false): Promise<{ id: string; name: string } | null>;
+-  async function resolve(g: Gite & { pointeuseChantierId?: string }, create = true) {
++  async function resolve(g: LinkedGite): Promise<{ id: string; name: string }>;
++  async function resolve(g: LinkedGite, create: false): Promise<{ id: string; name: string } | null>;
++  async function resolve(g: LinkedGite, create = true) {
+     if (chantierFor.has(g.id)) return chantierFor.get(g.id)!;
+-    let c = chantiers.find((x) => x.id === g.pointeuseChantierId)
++    let c = chantiers.find((x) => x.id === linkOf(g))
+       ?? chantiers.filter((x) => norm(x.name) === norm(g.name) || x.aliases.some((a) => norm(a) === norm(g.name)))
+         .sort((a, b) => Number(b.status === "active") - Number(a.status === "active"))[0];
+     const fiche = ficheFromGite(g);
+@@ -249,7 +272,7 @@ export async function syncPointeuse(lpf: Firestore, pt: Firestore, dryRun = fals
+         if (!dryRun) await pt.collection("chantiers").doc(c.id).update({ ...patch, lpfSynced: fiche, updatedAt: FieldValue.serverTimestamp() });
+       }
+     }
+-    if (!dryRun && g.pointeuseChantierId !== c.id) await lpf.collection("gites").doc(g.id).update({ pointeuseChantierId: c.id });
++    if (!dryRun && linkOf(g) !== c.id) await lpf.collection("gites").doc(g.id).update({ [target.link]: c.id });
+     chantierFor.set(g.id, c);
+     return c;
+   }
+@@ -320,7 +343,7 @@ export async function syncPointeuse(lpf: Firestore, pt: Firestore, dryRun = fals
+       await batch.commit();
+     }
+   }
+-  report.validated = await validateFromPointages(lpf, pt, gites, chantiers, chantierFor, dryRun);
++  report.validated = await validateFromPointages(lpf, pt, gites, chantiers, chantierFor, dryRun, target);
+   return report;
+ }
+ 
+@@ -333,8 +356,8 @@ const VALIDATION_DAYS = 3; // court : chaque envoi relit ces pointages (quota gr
+  * et qu'il n'y en a plus aucun en cours. La durée pointée (pauses déduites) est notée sur le passage.
+  */
+ async function validateFromPointages(
+-  lpf: Firestore, pt: Firestore, gites: Map<string, Gite & { pointeuseChantierId?: string }>,
+-  chantiers: PtChantier[], chantierFor: Map<string, { id: string; name: string }>, dryRun: boolean,
++  lpf: Firestore, pt: Firestore, gites: Map<string, Gite & Partial<Record<PointeuseTarget["link"], string>>>,
++  chantiers: PtChantier[], chantierFor: Map<string, { id: string; name: string }>, dryRun: boolean, target: PointeuseTarget,
+ ): Promise<string[]> {
+   const today = todayISO();
+   const since = addDays(today, -VALIDATION_DAYS);
+@@ -357,7 +380,7 @@ async function validateFromPointages(
+     const m = { id: d.id, ...d.data() } as Mission;
+     const g = gites.get(m.giteId);
+     if (m.status !== "CONFIRMED" || !g) continue;
+-    const cid = chantierFor.get(g.id)?.id ?? g.pointeuseChantierId;
++    const cid = chantierFor.get(g.id)?.id ?? g[target.link];
+     const c = chantiers.find((x) => x.id === cid);
+     if (!c) continue;
+     const names = new Set([c.name, ...c.aliases].map(norm));
+@@ -365,12 +388,12 @@ async function validateFromPointages(
+     if (!sameDay.length || sameDay.some((p) => p.end === null)) continue; // personne n'a pointé, ou pointage encore en cours
+     const workedMin = Math.round(sameDay.reduce((s, p) => s + Math.max(0, p.end! - p.start - p.pauseMs), 0) / 60000);
+     const doneAt = new Date(Math.max(...sameDay.map((p) => p.end!))).toISOString();
+-    batch.update(d.ref, { status: "DONE", doneAt, doneBy: "Pointeuse", workedMin, updatedAt: t, notifyAdmin: false, notifyDone: true });
++    batch.update(d.ref, { status: "DONE", doneAt, doneBy: target.label, workedMin, updatedAt: t, notifyAdmin: false, notifyDone: true });
+     done.push(`✓ ${m.date} ${missionTitle(m)} (${Math.floor(workedMin / 60)} h ${String(workedMin % 60).padStart(2, "0")} pointées)`);
+   }
+   if (!dryRun && done.length) {
+     await batch.commit();
+-    await lpf.collection("activity").add({ at: t, by: "Pointeuse", message: `${done.length} passage(s) marqué(s) effectué(s) d'après les pointages` });
++    await lpf.collection("activity").add({ at: t, by: target.label, message: `${done.length} passage(s) marqué(s) effectué(s) d'après les pointages` });
+   }
+   return done;
+ }
+diff --git a/scripts/sync-pointeuse.ts b/scripts/sync-pointeuse.ts
+index 8724351..cf8eb9b 100644
+--- a/scripts/sync-pointeuse.ts
++++ b/scripts/sync-pointeuse.ts
+@@ -1,25 +1,29 @@
+ /**
+- * Envoi immédiat du planning vers la Pointeuse LPF (sinon : automatiquement toutes les heures).
++ * Envoi immédiat du planning vers les pointeuses (Pointeuse LPF et Pointeuse ; sinon : automatiquement chaque soir).
+  * Usage : npm run sync:pointeuse -- --dry-run   (affiche ce qui serait envoyé, sans rien écrire)
+- *         npm run sync:pointeuse                (FIREBASE_SERVICE_ACCOUNT + POINTEUSE_SERVICE_ACCOUNT)
++ *         npm run sync:pointeuse                (FIREBASE_SERVICE_ACCOUNT + POINTEUSE_SERVICE_ACCOUNT et/ou POINTEUSE_LDPR_SERVICE_ACCOUNT)
+  */
+ process.env.TZ ||= "Europe/Brussels";
+ 
+ import { initAdmin } from "./lib/admin";
+-import { POINTEUSE_WEEKS, initPointeuse, syncPointeuse } from "./lib/pointeuse";
++import { POINTEUSE_WEEKS, configuredPointeuses, initPointeuse, syncPointeuse } from "./lib/pointeuse";
+ 
+ async function main() {
+   const dryRun = process.argv.includes("--dry-run");
+-  const pt = initPointeuse();
+-  if (!pt) throw new Error("POINTEUSE_SERVICE_ACCOUNT manquant (clé du compte de service du projet pointeuse-lpf)");
++  const targets = configuredPointeuses();
++  if (!targets.length) throw new Error("Aucune clé de pointeuse : POINTEUSE_SERVICE_ACCOUNT (projet pointeuse-lpf) et/ou POINTEUSE_LDPR_SERVICE_ACCOUNT (projet pointeuse-ldpr)");
+   const { db } = initAdmin();
+-  const r = await syncPointeuse(db, pt, dryRun);
+-  r.lines.sort().forEach((l) => console.log(l));
+-  if (r.newChantiers.length) console.log(`\nChantiers ${dryRun ? "à créer" : "créés"} dans la pointeuse (aucun chantier du même nom) : ${r.newChantiers.join(", ")}`);
+-  if (r.validated.length) console.log(`\nPassages ${dryRun ? "à marquer" : "marqués"} effectués d'après les pointages :\n  ${r.validated.join("\n  ")}`);
+-  if (r.fichesControle.length) console.log(`\nFiches de contrôle ${dryRun ? "à régler" : "réglées"} d'après le type du lieu :\n  ${r.fichesControle.join("\n  ")}`);
+-  if (r.fiches.length) console.log(`\nFiches chantier ${dryRun ? "à compléter" : "complétées"} :\n  ${r.fiches.join("\n  ")}`);
+-  console.log(`\n${dryRun ? "Simulation (rien n'a été écrit)" : "✓ Planning envoyé"} — ${POINTEUSE_WEEKS} semaines : ${r.created} ajouté(s), ${r.updated} modifié(s), ${r.deleted} retiré(s), ${r.notified} notification(s) d'équipe`);
++  for (const target of targets) {
++    const pt = initPointeuse(target)!;
++    console.log(`\n===== ${target.label} =====`);
++    const r = await syncPointeuse(db, pt, dryRun, target);
++    r.lines.sort().forEach((l) => console.log(l));
++    if (r.newChantiers.length) console.log(`\nChantiers ${dryRun ? "à créer" : "créés"} dans la pointeuse (aucun chantier du même nom) : ${r.newChantiers.join(", ")}`);
++    if (r.validated.length) console.log(`\nPassages ${dryRun ? "à marquer" : "marqués"} effectués d'après les pointages :\n  ${r.validated.join("\n  ")}`);
++    if (r.fichesControle.length) console.log(`\nFiches de contrôle ${dryRun ? "à régler" : "réglées"} d'après le type du lieu :\n  ${r.fichesControle.join("\n  ")}`);
++    if (r.fiches.length) console.log(`\nFiches chantier ${dryRun ? "à compléter" : "complétées"} :\n  ${r.fiches.join("\n  ")}`);
++    console.log(`\n${dryRun ? "Simulation (rien n'a été écrit)" : "✓ Planning envoyé"} — ${POINTEUSE_WEEKS} semaines : ${r.created} ajouté(s), ${r.updated} modifié(s), ${r.deleted} retiré(s), ${r.notified} notification(s) d'équipe`);
++  }
+   if (!dryRun) await db.doc("settings/main").set({ lastPointeuseRun: new Date().toISOString(), pointeuseError: null }, { merge: true });
+ }
+ 
+diff --git a/src/app/admin/parametres/page.tsx b/src/app/admin/parametres/page.tsx
+index bfd81c4..c17eb21 100644
+--- a/src/app/admin/parametres/page.tsx
++++ b/src/app/admin/parametres/page.tsx
+@@ -77,7 +77,7 @@ export default function SettingsPage() {
+             <RefreshCw className="size-4" /> Synchroniser les calendriers au prochain passage
+           </button>
+           <p className="muted text-sm">
+-            <strong className="text-zinc-800 dark:text-zinc-200">Pointeuse LPF</strong> : les passages confirmés des 6 prochaines semaines y sont envoyés une fois par jour, vers 19 h (les passages pointés sont alors marqués effectués).{" "}
++            <strong className="text-zinc-800 dark:text-zinc-200">Pointeuse LPF et Pointeuse</strong> : les passages confirmés des 6 prochaines semaines y sont envoyés une fois par jour, vers 19 h (les passages pointés sont alors marqués effectués).{" "}
+             {settings.pointeuseError
+               ? <span className="text-rose-600">Dernier envoi en erreur : {settings.pointeuseError}</span>
+               : settings.lastPointeuseRun ? <>Dernier envoi {timeAgo(settings.lastPointeuseRun)}.</> : <>Pas encore configurée.</>}
+diff --git a/src/lib/types.ts b/src/lib/types.ts
+index 5b88b21..ead731b 100644
+--- a/src/lib/types.ts
++++ b/src/lib/types.ts
+@@ -51,6 +51,7 @@ export type Gite = {
+   active: boolean;
+   pendingReview?: boolean; // ajouté par le client, tarif à vérifier
+   pointeuseChantierId?: string; // chantier correspondant dans la Pointeuse LPF
++  pointeuseLdprChantierId?: string; // chantier correspondant dans la Pointeuse (avec profils, projet pointeuse-ldpr)
+   notifyAdmin?: boolean;
+   createdAt?: string;
+   updatedAt?: string;
+-- 
+2.43.0
+
