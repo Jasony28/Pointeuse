@@ -1,7 +1,8 @@
 import { doc, updateDoc, collection, query, where, getDocs } from "https://www.gstatic.com/firebasejs/10.5.0/firebase-firestore.js";
-import { db, pageContent, isAdmin, showInfoModal, showToast, currentUser } from "../app.js";
+import { db, pageContent, isAdmin, showInfoModal, showToast, currentUser, getActiveProfileName } from "../app.js";
 import { getActiveChantiers } from "./data-service.js";
 import { getWeekDateRange } from "./utils.js";
+import { isValidEmail, mailButtonHTML } from "./mail.js";
 
 let chantiersCache = [];
 let myPlanning = { today: new Set(), week: new Set() }; // noms des chantiers où je suis planifié
@@ -25,10 +26,17 @@ export async function render() {
         <div id="detailsModal" class="hidden fixed inset-0 bg-black bg-opacity-60 flex justify-center items-center z-20 p-4">
             <div class="p-6 rounded-lg shadow-xl w-full max-w-lg space-y-4 relative" style="background-color: var(--color-surface); border: 1px solid var(--color-border);">
                 <button id="closeDetailsBtn" class="absolute top-2 right-3 text-2xl font-bold" style="color: var(--color-text-muted);">×</button>
-                <h3 id="modalChantierName" class="text-2xl font-bold border-b pb-2" style="border-color: var(--color-border);"></h3>
+                <div class="border-b pb-2 flex items-center gap-2" style="border-color: var(--color-border);">
+                    <h3 id="modalChantierName" class="text-2xl font-bold"></h3>
+                    <span id="modalTvaBadge" class="hidden text-xs bg-blue-100 text-blue-800 px-2 py-0.5 rounded font-bold">TVA</span>
+                </div>
                 <div>
                     <h4 class="font-semibold text-sm" style="color: var(--color-text-muted);">ADRESSE</h4>
                     <p id="modalChantierAddress" class="site-address-link text-lg cursor-pointer" style="color: var(--color-primary);"></p>
+                </div>
+                <div id="modalChantierEmailContainer" style="display: none;">
+                    <h4 class="font-semibold text-sm" style="color: var(--color-text-muted);">E-MAIL DU CLIENT</h4>
+                    <div class="mail-row"><span id="modalChantierEmail" class="mail-address"></span><span id="modalChantierEmailBtn"></span></div>
                 </div>
                 <div><h4 class="font-semibold text-sm" style="color: var(--color-text-muted);">HEURES PRÉVUES</h4><p id="modalChantierHours" class="text-lg"></p></div>
                 <div><h4 class="font-semibold text-sm" style="color: var(--color-text-muted);">CODES & ACCÈS</h4><div id="modalChantierKeybox" class="text-lg"></div></div>
@@ -42,7 +50,12 @@ export async function render() {
                 <h3 class="text-2xl font-bold">Modifier le chantier</h3>
                 <input type="hidden" id="editChantierId">
                 <div><label for="editChantierName" class="text-sm font-medium">Nom</label><input id="editChantierName" type="text" class="w-full border p-2 rounded mt-1" style="background-color: var(--color-background); border-color: var(--color-border);" required /></div>
+                <div class="flex items-center gap-2">
+                    <input type="checkbox" id="editChantierTva" class="w-4 h-4 text-blue-600 rounded border-gray-300 focus:ring-blue-500">
+                    <label for="editChantierTva" class="text-sm font-medium">Assujetti TVA</label>
+                </div>
                 <div><label for="editChantierAddress" class="text-sm font-medium">Adresse</label><input id="editChantierAddress" type="text" class="w-full border p-2 rounded mt-1" style="background-color: var(--color-background); border-color: var(--color-border);" /></div>
+                <div><label for="editChantierEmail" class="text-sm font-medium">E-mail du client</label><input id="editChantierEmail" type="email" inputmode="email" autocapitalize="off" spellcheck="false" placeholder="ex : client@gmail.com" class="w-full border p-2 rounded mt-1" style="background-color: var(--color-background); border-color: var(--color-border);" /></div>
                 <div>
                     <label class="text-sm font-medium">Codes</label>
                     <div class="flex items-center gap-2 mt-1">
@@ -94,8 +107,6 @@ async function loadChantiersList() {
 async function loadMyPlanning() {
     myPlanning = { today: new Set(), week: new Set() };
     if (!currentUser) return;
-    // Profil actif sur ce téléphone (plusieurs profils peuvent partager un compte)
-    const myName = localStorage.getItem('currentProfileName') || currentUser.displayName;
     try {
         const { startOfWeek, endOfWeek } = getWeekDateRange(0);
         const now = new Date();
@@ -106,7 +117,7 @@ async function loadMyPlanning() {
             where("date", "<=", endOfWeek.toISOString().split('T')[0])));
         snapshot.forEach(d => {
             const task = d.data();
-            if (!(task.teamNames || []).includes(myName)) return;
+            if (!(task.teamNames || []).includes(getActiveProfileName())) return;
             myPlanning.week.add(task.chantierName);
             if (task.date === todayStr) myPlanning.today.add(task.chantierName);
         });
@@ -128,7 +139,7 @@ function createChantierCard(chantier) {
 
     card.innerHTML = `
         <div class="site-card-head">
-            <h3 class="site-card-name">${escapeHTML(chantier.name)}</h3>
+            <h3 class="site-card-name">${escapeHTML(chantier.name)}${chantier.isTva ? '<span class="site-tva">TVA</span>' : ''}</h3>
             ${badge}
         </div>
         <p class="site-card-address">${chantier.address ? escapeHTML(chantier.address) : '<em>Adresse non renseignée</em>'}</p>
@@ -192,6 +203,11 @@ function showDetailsModal(chantierId) {
     if (!chantier) return;
 
     document.getElementById('modalChantierName').textContent = chantier.name;
+    const badge = document.getElementById('modalTvaBadge');
+    if (badge) {
+        if (chantier.isTva) badge.classList.remove('hidden');
+        else badge.classList.add('hidden');
+    }
     
     const addressTrigger = document.getElementById('modalChantierAddress');
     if (chantier.address) {
@@ -202,6 +218,15 @@ function showDetailsModal(chantierId) {
         addressTrigger.parentElement.style.display = 'none';
     }
     
+    const mailContainer = document.getElementById('modalChantierEmailContainer');
+    if (mailContainer) {
+        if (isValidEmail(chantier.email)) {
+            document.getElementById('modalChantierEmail').textContent = chantier.email;
+            document.getElementById('modalChantierEmailBtn').innerHTML = mailButtonHTML(chantier);
+            mailContainer.style.display = 'block';
+        } else { mailContainer.style.display = 'none'; }
+    }
+
     const hoursP = document.getElementById('modalChantierHours');
     if (chantier.totalHeuresPrevues && chantier.totalHeuresPrevues > 0) {
         hoursP.textContent = `${chantier.totalHeuresPrevues} heures`;
@@ -262,7 +287,9 @@ function showEditModal(chantier) {
     document.getElementById('detailsModal').classList.add('hidden');
     document.getElementById('editChantierId').value = chantier.id;
     document.getElementById('editChantierName').value = chantier.name;
+    document.getElementById('editChantierTva').checked = chantier.isTva || false;
     document.getElementById('editChantierAddress').value = chantier.address || '';
+    document.getElementById('editChantierEmail').value = chantier.email || '';
     document.getElementById('editChantierInfo').value = chantier.additionalInfo || '';
     const editList = document.getElementById('editKeyCodesList');
     editList.innerHTML = '';
@@ -330,9 +357,13 @@ function setupEventListeners() {
                 const docRef = doc(db, "chantiers", chantierId);
                 const editList = document.getElementById("editKeyCodesList");
                 const keyboxCodes = Array.from(editList.querySelectorAll('li span')).map(span => span.textContent);
+                const emailValue = document.getElementById('editChantierEmail').value.trim();
+                if (emailValue && !isValidEmail(emailValue)) { showInfoModal("Attention", "L'adresse e-mail n'est pas valide (ex : client@gmail.com)."); return; }
                 const updatedData = {
                     name: document.getElementById('editChantierName').value,
+                    isTva: document.getElementById('editChantierTva').checked,
                     address: document.getElementById('editChantierAddress').value,
+                    email: document.getElementById('editChantierEmail').value.trim().toLowerCase(),
                     keyboxCodes: keyboxCodes,
                     additionalInfo: document.getElementById('editChantierInfo').value
                 };

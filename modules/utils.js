@@ -26,9 +26,3 @@ export function getGoogleMapsUrl(address) {
     if (!address) return '#';
     return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}`;
 }
-
-// Bibliothèques lourdes (PDF, graphiques) : chargées seulement au premier usage, versions figées (modules/libs.js)
-export async function loadLibrary(name) {
-    const libs = await import('./libs.js');
-    return name === 'chart' ? libs.loadChart() : libs.loadPdf();
-}

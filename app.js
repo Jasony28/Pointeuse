@@ -1,7 +1,7 @@
 import { updatesLog } from './modules/updates-data.js';
 import { installNativeFileSaving } from './modules/native-files.js';
 
-const APP_VERSION = 'v2.5.4';
+const APP_VERSION = 'v4.18.0';
 
 // Appli Android / iPhone : PDF et CSV proposés dans le menu « Partager » du téléphone
 installNativeFileSaving();
@@ -325,6 +325,11 @@ const decors = {
         <div class="decor-mx-board"><span class="decor-mx-board-text">${pitBoardMessage()}</span></div>`,
 };
 
+// Panneau de stand : un nouveau message à chaque apparition
+const pitBoardMessages = ['P1 · YAMAHA', 'GAZ !', 'HOLESHOT !', '+2.4 s', 'YZ450F N° 1', 'DERNIER TOUR'];
+let pitBoardIndex = 0;
+const pitBoardMessage = () => pitBoardMessages[pitBoardIndex++ % pitBoardMessages.length];
+
 // Pancarte du Père Noël : « J-12 avant Noël », remise à jour à chaque apparition
 function christmasCountdown(now = new Date()) {
     const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
@@ -336,11 +341,6 @@ function christmasCountdown(now = new Date()) {
     if (days === 1) return "C'est ce soir ! 🎅";
     return `J-${days} avant Noël 🎄`;
 }
-
-// Panneau de stand : un nouveau message à chaque apparition
-const pitBoardMessages = ['P1 · YAMAHA', 'GAZ !', 'HOLESHOT !', '+2.4 s', 'YZ450F N° 1', 'DERNIER TOUR'];
-let pitBoardIndex = 0;
-const pitBoardMessage = () => pitBoardMessages[pitBoardIndex++ % pitBoardMessages.length];
 
 function applyDecor(name) {
     const current = document.getElementById('theme-decor');
@@ -379,8 +379,11 @@ systemDark.addEventListener('change', () => {
     if (getAppMode() === 'auto') applyTheme(localStorage.getItem('appTheme') || 'neutre');
 });
 
+// Thèmes retirés : ceux qui les avaient choisis passent sur le plus proche
+const removedThemes = { chat_clair: 'chat', chat_sombre: 'chat' };
+
 export function applyTheme(themeName) {
-    if (!themes[themeName]) themeName = 'neutre';
+    if (!themes[themeName]) themeName = removedThemes[themeName] || 'neutre';
     const theme = themes[themeName];
     const root = document.documentElement;
     const mode = getAppMode();
@@ -409,7 +412,7 @@ export function applyTheme(themeName) {
     localStorage.setItem('appTheme', themeName);
 }
 
-// Aligne Chart.js (chargé à la demande, voir loadLibrary dans utils.js) sur la typographie et les couleurs du thème
+// Aligne Chart.js (chargé à la demande, modules/libs.js) sur la typographie et les couleurs du thème
 export function applyChartDefaults() {
     if (!window.Chart) return;
     const styles = getComputedStyle(document.documentElement);
@@ -432,6 +435,19 @@ const firebaseConfig = {
 };
 
 const app = initializeApp(firebaseConfig);
+
+// App Check (anti-abus) : prouve à Firebase que les requêtes viennent bien de l'appli (reCAPTCHA v3, invisible).
+// Inactif tant que la clé de site est vide. Clé créée dans la console Firebase → App Check → appli web.
+// Le blocage (« Appliquer ») s'active ensuite dans la console, une fois que toutes les requêtes sont vérifiées.
+const APP_CHECK_SITE_KEY = '';
+if (APP_CHECK_SITE_KEY && !['localhost', '127.0.0.1'].includes(location.hostname)) {
+    try {
+        const { initializeAppCheck, ReCaptchaV3Provider } = await import("https://www.gstatic.com/firebasejs/10.5.0/firebase-app-check.js");
+        initializeAppCheck(app, { provider: new ReCaptchaV3Provider(APP_CHECK_SITE_KEY), isTokenAutoRefreshEnabled: true });
+    } catch (error) {
+        console.warn("App Check non démarré :", error?.message || error);
+    }
+}
 // Appli App Store / Play Store (Capacitor) : getAuth() peut rester bloqué dans la vue web native,
 // on fixe donc explicitement le stockage de session. Sur le site web, rien ne change.
 export const isNativeApp = !!window.Capacitor?.isNativePlatform?.();
@@ -482,9 +498,10 @@ const icons = {
     clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
     users: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/>',
     alert: '<path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><path d="M12 9v4M12 17h.01"/>',
-    inbox: '<path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>',
     bug: '<path d="M8 2l1.88 1.88M14.12 3.88 16 2M9 7.13v-1a3 3 0 1 1 6 0v1"/><path d="M12 20c-3.3 0-6-2.7-6-6v-3a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v3c0 3.3-2.7 6-6 6zM12 20v-9M6.53 9C4.6 8.8 3 7.1 3 5M6 13H2M3 21c0-2.1 1.7-3.9 3.8-4M20.97 5c0 2.1-1.6 3.8-3.5 4M22 13h-4M17.2 17c2.1.1 3.8 1.9 3.8 4"/>',
     fuel: '<path d="M3 22h12M4 22V5a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v17M4 10h10M14 13h2a2 2 0 0 1 2 2v2.5a1.5 1.5 0 0 0 3 0V9l-3-3"/>',
+    inbox: '<path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>',
+    fiche: '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M9 3v2h6V3M8.5 12l2 2 4.5-4.5M8 18h8"/>',
     more: '<circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/>',
 };
 
@@ -495,12 +512,13 @@ const userTabs = [
     { id: 'user-dashboard', name: 'Planning', short: 'Planning', icon: 'calendar' },
     { id: 'chantiers', name: 'Infos chantiers', short: 'Chantiers', icon: 'building' },
     { id: 'user-history', name: 'Mon historique', short: 'Historique', icon: 'history' },
-    { id: 'user-leave', name: 'Mes congés', short: 'Congés', icon: 'sun' },
+    { id: 'user-route', name: 'Ma tournée', short: 'Tournée', icon: 'route' },
+    { id: 'settings', name: 'Paramètres', icon: 'settings' },
+    { id: 'user-leave', name: 'Mes congés', icon: 'sun' },
     { id: 'user-chat', name: 'Messagerie', icon: 'message' },
     { id: 'user-stats', name: 'Mes statistiques', icon: 'chart' },
     { id: 'user-retours', name: 'Retours clients', icon: 'feedback' },
     { id: 'user-fuel', name: 'Carburant', icon: 'fuel' },
-    { id: 'settings', name: 'Paramètres', icon: 'settings' },
     { id: 'diagnostic', name: 'Diagnostic', icon: 'bug' },
 ];
 
@@ -511,12 +529,14 @@ const adminTabs = [
     { id: 'admin-invoicing', name: 'Heures chantiers', icon: 'chart' },
     { id: 'admin-contracts', name: 'Fiches équipe', icon: 'card' },
     { id: 'admin-chantiers', name: 'Chantiers', icon: 'building' },
+    { id: 'admin-fiches', name: 'Fiches de contrôle', icon: 'fiche' },
     { id: 'admin-retours', name: 'Retours clients', icon: 'feedback' },
     { id: 'admin-leave', name: 'Congés', icon: 'sun' },
     { id: 'admin-site-requests', name: 'Demandes site', icon: 'inbox' },
     { id: 'admin-travel-report', name: 'Rapport trajets', icon: 'route' },
     { id: 'admin-hours-report', name: 'Rapport heures', icon: 'clock' },
     { id: 'admin-team', name: 'Équipe', short: 'Équipe', icon: 'users' },
+    { id: 'admin-missing-hours', name: 'Écarts d\'heures', icon: 'alert' },
     { id: 'admin-errors', name: 'Erreurs', icon: 'bug' },
     { id: 'diagnostic', name: 'Diagnostic', icon: 'bug' },
 ];
@@ -531,6 +551,7 @@ const extraPageNames = {
     'user-updates': 'Mises à jour chantiers',
     'route-optimizer': 'Optimiseur de tournées',
     'add-entry': 'Nouveau pointage',
+    'user-fiche': 'Fiche de contrôle',
     'profile-selection': 'Choix du profil',
 };
 
@@ -603,15 +624,35 @@ function prefetchPages() {
 
 let currentPageModule = null;
 
+// Notification touchée : ?page=…&chat=… (appli fermée) ou message du service worker (appli ouverte).
+// Seuls ces écrans peuvent être ouverts ainsi.
+const NOTIFICATION_PAGES = ['user-chat', 'user-dashboard', 'user-leave', 'admin-leave', 'user-retours'];
+const startLink = Object.fromEntries(new URLSearchParams(location.search));
+if (startLink.page) history.replaceState(null, '', location.pathname);
+
+function openFromNotification({ page, chat } = {}) {
+    if (!NOTIFICATION_PAGES.includes(page)) return false;
+    if (page.startsWith('admin-')) {
+        if (!isAdmin) return false;
+        if (isMasqueradingAsUser) { isMasqueradingAsUser = false; setupNavigation(); }
+    }
+    navigateTo(page, chat ? { chatId: chat } : {});
+    return true;
+}
+
+navigator.serviceWorker?.addEventListener('message', (event) => {
+    if (event.data?.type === 'OPEN_PAGE' && currentUser?.status === 'approved') openFromNotification(event.data);
+});
+
 function getPageName(pageId) {
     const tab = [...userTabs, ...adminTabs].find(t => t.id === pageId);
     return tab ? tab.name : (extraPageNames[pageId] || '');
 }
 
+let navigationCount = 0;
 // Nouvelle version installée pendant que l'appli est ouverte : les fichiers déjà chargés sont anciens,
 // ceux de la prochaine page seraient nouveaux. Pour ne jamais mélanger deux versions (page qui plante),
-// le prochain changement de page recharge l'appli directement sur la page demandée (même profil).
-let navigationCount = 0;
+// le prochain changement de page recharge l'appli directement sur la page demandée.
 let newVersionReady = false;
 const RESUME_PAGE_KEY = 'resumePage';
 const MODULE_MISMATCH = /does not provide an export named|Failed to fetch dynamically imported module|Importing a module script failed|error loading dynamically imported module/i;
@@ -707,8 +748,6 @@ const OVERLAY_SELECTOR = '.modal, .fixed.inset-0.bg-black';
 const CLOSE_LABEL = /^(annuler|fermer|ok|compris|j'ai compris|retour|non)\b/i;
 
 function closeOverlay(overlay) {
-    // Fenêtres qui attendent un vrai choix : ni le fond ni Échap ne répondent à la place de l'utilisateur
-    if (overlay.hasAttribute('data-no-dismiss')) return;
     const closeBtn = [...overlay.querySelectorAll('button')].find(btn =>
         /cancel|close|fermer|annuler/i.test(btn.id) || CLOSE_LABEL.test(btn.textContent.trim())
     );
@@ -747,7 +786,8 @@ document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('show-reset-link').onclick = (e) => { e.preventDefault(); showAuthForm('reset-form'); };
     document.getElementById('show-login-link-from-register').onclick = (e) => { e.preventDefault(); showAuthForm('login-form'); };
     document.getElementById('show-login-link-from-reset').onclick = (e) => { e.preventDefault(); showAuthForm('login-form'); };
-    document.getElementById('logoutPendingBtn').onclick = () => signOut(auth);
+    // Rechargement après la déconnexion : aucune donnée ni écoute du compte précédent ne reste en mémoire
+    document.getElementById('logoutPendingBtn').onclick = () => signOut(auth).then(() => window.location.reload());
 
     // Navigation mobile
     document.getElementById('sidebar-backdrop').onclick = () => setMobileNav(false);
@@ -856,26 +896,28 @@ document.addEventListener('DOMContentLoaded', () => {
                         case 'banned': showInfoModal("Compte banni", "Votre compte a été banni."); signOut(auth); break;
                         case 'approved': {
                             // Plusieurs profils peuvent partager un même compte : on reprend celui choisi sur ce téléphone
-                            const savedProfile = localStorage.getItem('currentProfileName');
+                            const savedProfile = getSavedProfile(userData);
                             document.getElementById('user-role-display').textContent = isAdmin ? 'Administrateur' : 'Employé';
                             document.getElementById('app-version-display').textContent = APP_VERSION;
                             setupNavigation();
 
-                            appContainer.style.display = 'block';
                             if (savedProfile) {
                                 showActiveProfile(savedProfile);
-                                // Rechargement après une mise à jour : on revient sur la page qui était demandée
                                 const resume = takeResumePage();
                                 if (resume?.pageId.startsWith('admin-') && isMasqueradingAsUser) { isMasqueradingAsUser = false; setupNavigation(); }
-                                navigateTo(resume ? resume.pageId : 'user-dashboard', resume?.params || {});
+                                if (resume) navigateTo(resume.pageId, resume.params || {});
+                                else if (!openFromNotification(startLink)) navigateTo('user-dashboard');
                                 offerProfilePin(savedProfile);
                             } else {
                                 renderProfileSelection(userData);
                             }
+                            delete startLink.page;
                             prefetchPages();
+                            appContainer.style.display = 'block';
                             hideLoader();
 
-                            // Messages (modifications de planning, nouveautés) après l'ouverture, sans la retarder
+                            // Notifications : le jeton de cet appareil est relu (réécrit seulement s'il a changé), puis proposition de les activer
+                            import('./modules/push.js').then(m => { m.refreshPushToken(); setTimeout(() => m.maybeAskForPush(), 2500); }).catch(() => {});
                             if (fromCache) refreshProfile(userRef, userData);
                             else {
                                 checkPersonalNotifications(userRef, userData).catch(console.error);
@@ -895,8 +937,6 @@ document.addEventListener('DOMContentLoaded', () => {
             isAdmin = false;
             isMasqueradingAsUser = false;
             isShowingAllHours = false;
-            // Le profil choisi n'est oublié que sur une vraie déconnexion (bouton « Déconnexion » des Paramètres) :
-            // une session interrompue (réseau coupé à l'ouverture…) ne doit pas faire perdre le profil du téléphone.
             authContainer.style.display = 'block';
             showAuthForm('login-form');
         }
@@ -904,7 +944,7 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 
     // Profil relu sur le serveur après un démarrage depuis le téléphone : statut ou rôle changé
-    // entre-temps → on applique (rechargement), sinon on affiche les messages en attente.
+    // entre-temps → on applique (déconnexion si banni, rechargement si le rôle a changé).
     async function refreshProfile(userRef, cachedData) {
         try {
             const fresh = await getDoc(userRef);
@@ -914,7 +954,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (data.status !== 'approved') return;
             if (currentUser) Object.assign(currentUser, data);
             await checkPersonalNotifications(userRef, data);
-            checkForUpdates(data, userRef, localStorage.getItem('currentProfileName'));
+            checkForUpdates(data, userRef, getSavedProfile(data));
         } catch (error) {
             // Firebase refuse de relire son propre profil : la session n'est plus valide (mot de passe changé,
             // compte modifié, connexion abîmée). Sans ça, l'appli restait ouverte avec le profil gardé sur le
@@ -979,7 +1019,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 window.addEventListener(type, () => { lastInteraction = Date.now(); }, { passive: true, capture: true }));
             const isBusy = () => {
                 if (document.activeElement?.matches('input, textarea, select, [contenteditable="true"]')) return true;
-                if ([...document.querySelectorAll(OVERLAY_SELECTOR)].some(el => getComputedStyle(el).display !== 'none' && !el.classList.contains('hidden'))) return true;
+                if ([...document.querySelectorAll(OVERLAY_SELECTOR)].some(el => getComputedStyle(el).display !== 'none')) return true;
                 return Date.now() - lastInteraction < 20 * 1000;
             };
             const reloadWhenIdle = () => {
@@ -1046,7 +1086,7 @@ async function checkPersonalNotifications(userRef, userData) {
     }
 }
 
-export function showUpdatesModal(updatesToShow, callbackOnClose = null, requireAcknowledge = false) {
+export function showUpdatesModal(updatesToShow, callbackOnClose = null) {
     const updatesModal = document.getElementById('updatesModal');
     const updatesContent = document.getElementById('updates-content');
     const closeUpdatesBtn = document.getElementById('closeUpdatesBtn');
@@ -1057,7 +1097,7 @@ export function showUpdatesModal(updatesToShow, callbackOnClose = null, requireA
 
     if (!updatesToShow || updatesToShow.length === 0) return;
 
-    let html = updatesToShow.map(update => `
+    updatesContent.innerHTML = updatesToShow.map(update => `
         <section>
             <h4>${update.version} <span class="version-date">${update.date}</span></h4>
             <ul>
@@ -1066,27 +1106,9 @@ export function showUpdatesModal(updatesToShow, callbackOnClose = null, requireA
         </section>
     `).join('<hr>');
 
-    // Changements importants : l'utilisateur doit cocher qu'il les a lus avant de fermer
-    if (requireAcknowledge) {
-        html += `
-            <label class="acknowledge-box">
-                <input type="checkbox" id="acknowledgeUpdateCheck">
-                <span>J'ai lu et compris ces changements.</span>
-            </label>
-        `;
-    }
-    updatesContent.innerHTML = html;
-    closeUpdatesBtn.disabled = requireAcknowledge;
-    if (requireAcknowledge) {
-        document.getElementById('acknowledgeUpdateCheck').addEventListener('change', (e) => {
-            closeUpdatesBtn.disabled = !e.target.checked;
-        });
-    }
-
     updatesModal.classList.remove('hidden');
 
     closeUpdatesBtn.onclick = () => {
-        if (requireAcknowledge && !document.getElementById('acknowledgeUpdateCheck').checked) return;
         updatesModal.classList.add('hidden');
         if (callbackOnClose) {
             callbackOnClose();
@@ -1094,30 +1116,35 @@ export function showUpdatesModal(updatesToShow, callbackOnClose = null, requireA
     };
 }
 
+// « v4.10.0 » est plus récente que « v4.9.1 » (une comparaison de texte dirait l'inverse)
+function isNewerVersion(version, than) {
+    const parts = (v) => String(v || 'v0').replace(/^v/, '').split('.').map(n => parseInt(n, 10) || 0);
+    const a = parts(version), b = parts(than);
+    for (let i = 0; i < Math.max(a.length, b.length); i++) {
+        if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) > (b[i] || 0);
+    }
+    return false;
+}
+
+// Après une mise à jour : un simple message discret (plus de fenêtre à fermer).
+// Les nouveautés restent consultables depuis ce message ou dans Paramètres → Nouveautés.
+// Version vue retenue PAR PROFIL (users/{uid}.lastSeenAppVersions : nom du profil -> version)
 function checkForUpdates(userData, userRef, profileName) {
     if (!profileName) return;
-
     const seenVersions = userData.lastSeenAppVersions || {};
-    const lastSeenVersion = seenVersions[profileName] || 'v0.0.0';
+    const lastSeenVersion = seenVersions[profileName];
     const currentVersion = APP_VERSION;
+    if (lastSeenVersion === currentVersion) return;
 
-    if (lastSeenVersion !== currentVersion) {
-        const updatesToShow = updatesLog ? updatesLog.filter(u => u.version > lastSeenVersion) : [];
+    // Version vue enregistrée tout de suite : le message ne revient pas au prochain démarrage
+    const updatedVersions = { ...seenVersions, [profileName]: currentVersion };
+    if (currentUser) currentUser.lastSeenAppVersions = updatedVersions;
+    updateDoc(userRef, { lastSeenAppVersions: updatedVersions }).catch(error => console.error("Erreur version:", error));
+    if (!lastSeenVersion) return; // premier démarrage du profil : rien à annoncer
 
-        if (updatesToShow.length > 0) {
-            const markVersionAsSeen = async () => {
-                try {
-                    const updatedVersions = { ...seenVersions };
-                    updatedVersions[profileName] = currentVersion;
-
-                    await updateDoc(userRef, { lastSeenAppVersions: updatedVersions });
-                    currentUser.lastSeenAppVersions = updatedVersions;
-                } catch (error) {
-                    console.error("Impossible de mettre à jour la version vue:", error);
-                }
-            };
-            showUpdatesModal(updatesToShow, markVersionAsSeen, true);
-        }
+    const updatesToShow = (updatesLog || []).filter(u => isNewerVersion(u.version, lastSeenVersion));
+    if (updatesToShow.length > 0) {
+        showToast(`Appli mise à jour (${currentVersion}).`, 'info', { label: 'Nouveautés', onClick: () => showUpdatesModal(updatesToShow) });
     }
 }
 
@@ -1148,7 +1175,8 @@ const toastIcons = {
     warning: '<path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><path d="M12 9v4M12 17h.01"/>',
 };
 
-export function showToast(message, type = 'success') {
+// action (facultatif) : { label, onClick } → petit bouton dans le message
+export function showToast(message, type = 'success', action = null) {
     let region = document.getElementById('toast-region');
     if (!region) {
         region = document.createElement('div');
@@ -1161,15 +1189,23 @@ export function showToast(message, type = 'success') {
     toast.setAttribute('role', 'status');
     toast.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${toastIcons[type] || toastIcons.info}</svg><span></span>`;
     toast.querySelector('span').textContent = message;
-    region.appendChild(toast);
-    requestAnimationFrame(() => toast.classList.add('show'));
-
     const dismiss = () => {
         toast.classList.remove('show');
         setTimeout(() => toast.remove(), 250);
     };
+    if (action) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'toast-action';
+        btn.textContent = action.label;
+        btn.onclick = (e) => { e.stopPropagation(); dismiss(); action.onClick(); };
+        toast.appendChild(btn);
+    }
+    region.appendChild(toast);
+    requestAnimationFrame(() => toast.classList.add('show'));
+
     toast.onclick = dismiss;
-    setTimeout(dismiss, Math.min(7000, 2500 + message.length * 35));
+    setTimeout(dismiss, action ? 9000 : Math.min(7000, 2500 + message.length * 35));
 }
 
 export function showInfoModal(title, message) {
@@ -1232,6 +1268,11 @@ export function reportError(error, context = '') {
     }
 }
 
+// Cadrage forcé : pas de zoom (iPhone ignore user-scalable=no) ni de décalage horizontal
+['gesturestart', 'gesturechange'].forEach(type => document.addEventListener(type, e => e.preventDefault(), { passive: false }));
+document.addEventListener('touchmove', e => { if (e.touches.length > 1) e.preventDefault(); }, { passive: false });
+window.addEventListener('scroll', () => { if (window.scrollX) window.scrollTo(0, window.scrollY); }, { passive: true });
+
 window.addEventListener('error', (event) => {
     // « Script error. » vient d'un script externe (Tailwind, Chart.js, extension du navigateur) :
     // le navigateur cache le détail, il n'y a rien à corriger côté appli, on ne l'enregistre donc pas.
@@ -1251,6 +1292,19 @@ console.error = (...args) => {
 // PROFILS : plusieurs personnes peuvent partager un même compte e-mail.
 // Le profil choisi est mémorisé sur le téléphone (localStorage).
 // =====================================================================
+// Profils d'un compte (un compte sans liste a un seul profil : son nom)
+export function profilesOf(userData) {
+    return (userData?.profiles && userData.profiles.length) ? userData.profiles : [userData?.displayName].filter(Boolean);
+}
+
+// Profil gardé sur ce téléphone, seulement s'il existe encore dans ce compte (supprimé, autre compte…)
+function getSavedProfile(userData) {
+    const saved = localStorage.getItem('currentProfileName');
+    if (!saved) return null;
+    if (!profilesOf(userData).includes(saved)) { localStorage.removeItem('currentProfileName'); return null; }
+    return saved;
+}
+
 function showActiveProfile(name) {
     document.getElementById('currentUserDisplay').textContent = name;
     document.getElementById('user-avatar').textContent = getInitials(name);

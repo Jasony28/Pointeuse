@@ -1,8 +1,8 @@
 // Employé → Retours clients : ses propres retours, « J'ai pris connaissance » et une réponse possible.
 import { doc, updateDoc, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.5.0/firebase-firestore.js";
-import { db, currentUser, pageContent, showInfoModal, showToast } from "../app.js";
-import { escapeHTML } from './html-utils.js';
-import { RETOURS, REPLY_MAX, getRetoursForActiveProfile, levelPill, dayLabel, whenLabel, retourBodyHTML, openPhoto } from './retours-clients.js';
+import { db, currentUser, pageContent, showInfoModal, showToast, getActiveProfileName } from "../app.js";
+import { escapeHTML } from './work-profile.js';
+import { RETOURS, REPLY_MAX, getRetoursForUser, levelPill, dayLabel, whenLabel, retourBodyHTML, openPhoto } from './retours-clients.js';
 
 let retours = [];
 let openId = null;
@@ -20,7 +20,7 @@ export async function render(params = {}) {
     document.getElementById('rcUserList').onclick = handleClick;
 
     try {
-        retours = (await getRetoursForActiveProfile()).filter(r => !r.cancelled);
+        retours = (await getRetoursForUser(currentUser.uid)).filter(r => !r.cancelled);
     } catch (error) {
         console.error("Erreur de chargement des retours clients:", error);
         document.getElementById('rcUserList').innerHTML = '<p class="rc-empty">Impossible de charger tes retours clients.</p>';
@@ -34,7 +34,7 @@ export async function render(params = {}) {
 function renderList() {
     const list = document.getElementById('rcUserList');
     if (!retours.length) {
-        const first = (currentUser.displayName || '').split(' ')[0];
+        const first = (getActiveProfileName() || '').split(' ')[0];
         list.innerHTML = `<p class="rc-empty">Aucun retour client. Continue comme ça${first ? `, ${escapeHTML(first)}` : ''} !</p>`;
         return;
     }

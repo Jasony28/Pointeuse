@@ -1,12 +1,11 @@
-// Retours clients : la responsable signale un chantier qui s'est mal passé, à partir du pointage de l'employé.
-// Comme la Pointeuse LPF, mais rattachés au PROFIL (userName) : un compte partagé ne voit que les retours du profil actif.
+// Retours clients : la patronne signale un chantier qui s'est mal passé, à partir du pointage de l'employé.
 // Collection « retoursClients » (règles : docs/firestore.rules, 10) — un document par employé concerné :
 // { uid, userName, pointageId, chantier, chantierId, date, start, end, level (1-3), reasons[], clientMessage,
 //   adminMessage, photos[] (images réduites, en data URL), groupId, createdAt, createdBy, createdByName,
 //   readAt, reply, replyAt, cancelled, cancelledAt }
 import { collection, query, where, getDocs, doc, writeBatch, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.5.0/firebase-firestore.js";
-import { db, currentUser, showToast, showInfoModal, isActiveProfile } from "../app.js";
-import { escapeHTML } from './html-utils.js';
+import { db, currentUser, showToast, showInfoModal, getActiveProfileName } from "../app.js";
+import { escapeHTML } from './work-profile.js';
 
 export const RETOURS = 'retoursClients';
 
@@ -72,18 +71,10 @@ export async function getAllRetours() {
     return snap.docs.map(d => ({ id: d.id, ...d.data() })).sort(byNewest);
 }
 
-/** Retours du profil actif (le compte peut être partagé par plusieurs profils). */
-export async function getRetoursForActiveProfile() {
-    return (await getRetoursForUser(currentUser.uid)).filter(r => isActiveProfile(r.userName));
-}
-
-/** Retours non annulés et pas encore lus par le profil actif. */
+/** Retours non annulés et pas encore lus par l'employé connecté. */
 export async function getUnreadRetours() {
-    return (await getRetoursForActiveProfile()).filter(r => !r.cancelled && !r.readAt);
+    return (await getRetoursForUser(currentUser.uid)).filter(r => !r.cancelled && !r.readAt);
 }
-
-// Une personne = un compte + un profil (deux profils d'un même compte sont deux personnes)
-const personKey = (p) => `${p.uid}|${(p.userName || '').trim().toLowerCase()}`;
 
 function localDayKey(iso) {
     const d = new Date(iso);
@@ -101,8 +92,8 @@ async function findTeammatePointages(pointage) {
     const sameChantier = (p) => pointage.chantierId && p.chantierId ? p.chantierId === pointage.chantierId : p.chantier === pointage.chantier;
     const byUser = new Map();
     snap.docs.map(d => ({ id: d.id, ...d.data() }))
-        .filter(p => p.uid && personKey(p) !== personKey(pointage) && sameChantier(p))
-        .forEach(p => { if (!byUser.has(personKey(p))) byUser.set(personKey(p), p); });
+        .filter(p => p.uid && p.uid !== pointage.uid && sameChantier(p))
+        .forEach(p => { if (!byUser.has(p.uid)) byUser.set(p.uid, p); });
     return [...byUser.values()];
 }
 
@@ -144,7 +135,7 @@ export async function openRetourModal(pointage, { userName, onSaved } = {}) {
     document.getElementById('retourClientModal')?.remove();
     const ownerName = pointage.userName || userName || 'Employé';
     const date = localDayKey(pointage.timestamp);
-    const state = { level: 2, reasons: new Set(), photos: [], team: new Map([[personKey(pointage), { pointage, name: ownerName }]]) };
+    const state = { level: 2, reasons: new Set(), photos: [], team: new Map([[pointage.uid, { pointage, name: ownerName }]]) };
 
     const modal = document.createElement('div');
     modal.id = 'retourClientModal';
@@ -273,17 +264,17 @@ export async function openRetourModal(pointage, { userName, onSaved } = {}) {
         const rows = [{ pointage, name: ownerName, own: true }, ...mates.map(p => ({ pointage: p, name: p.userName || 'Collègue' }))];
         teamBox.innerHTML = rows.map(r => `
             <label class="rc-mate">
-                <input type="checkbox" data-key="${escapeHTML(personKey(r.pointage))}" ${state.team.has(personKey(r.pointage)) ? 'checked' : ''}>
+                <input type="checkbox" data-uid="${r.pointage.uid}" ${state.team.has(r.pointage.uid) ? 'checked' : ''}>
                 <span>${escapeHTML(r.name)}</span>
                 <span class="rc-help">${r.own ? 'pointage sélectionné' : 'même chantier ce jour-là'}</span>
             </label>`).join('')
             + (mates.length ? '<span class="rc-help">Coche les collègues qui sont aussi concernés.</span>' : '');
         teamBox.onchange = (e) => {
-            const box = e.target.closest('[data-key]');
+            const box = e.target.closest('[data-uid]');
             if (!box) return;
-            const row = rows.find(r => personKey(r.pointage) === box.dataset.key);
-            if (box.checked) state.team.set(box.dataset.key, { pointage: row.pointage, name: row.name });
-            else state.team.delete(box.dataset.key);
+            const row = rows.find(r => r.pointage.uid === box.dataset.uid);
+            if (box.checked) state.team.set(row.pointage.uid, { pointage: row.pointage, name: row.name });
+            else state.team.delete(row.pointage.uid);
             updateSend();
         };
     };
@@ -307,13 +298,13 @@ export async function openRetourModal(pointage, { userName, onSaved } = {}) {
         try {
             const batch = writeBatch(db);
             const groupId = doc(collection(db, RETOURS)).id;
-            state.team.forEach(({ pointage: p, name }) => {
+            state.team.forEach(({ pointage: p, name }, uid) => {
                 batch.set(doc(collection(db, RETOURS)), {
-                    uid: p.uid, userName: name, pointageId: p.id,
+                    uid, userName: name, pointageId: p.id,
                     chantier: pointage.chantier || '', chantierId: pointage.chantierId || null,
                     date, start: hhmm(p.timestamp), end: hhmm(p.endTime),
                     level: state.level, reasons: [...state.reasons], clientMessage, adminMessage, photos: state.photos,
-                    groupId, createdAt: serverTimestamp(), createdBy: currentUser.uid, createdByName: currentUser.displayName || '',
+                    groupId, createdAt: serverTimestamp(), createdBy: currentUser.uid, createdByName: getActiveProfileName() || currentUser.displayName || '',
                     readAt: null, reply: '', replyAt: null, cancelled: false,
                 });
             });

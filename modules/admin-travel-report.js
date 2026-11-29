@@ -2,9 +2,10 @@ import { collection, query, getDocs, orderBy, where } from "https://www.gstatic.
 import { db, pageContent, showInfoModal } from "../app.js";
 import { getAllUsers, getAllChantiers } from "./data-service.js";
 import { getWeekDateRange } from "./utils.js";
+import { localDateKey, isRegularisation, NEW_KM_RULES_SINCE, DEPOT_ADDRESS } from "./trips.js";
 import { loadFuelPrices, computeFuelCost, euros, NO_DRIVER } from "./fuel-cost.js";
 import { PLEINS, summarize, byNewest, litresLabel, eurosLabel, perLitreLabel, plateLabel } from "./pleins.js";
-import { toPlein, pleinRowHTML, openPleinPhoto, deletePlein, escapeHTML } from "./user-fuel.js";
+import { toPlein, pleinRowHTML, openPleinPhoto, deletePlein } from "./user-fuel.js";
 import { createPdf, pdfHeader, pdfStats, pdfSection, pdfTable, pdfTotal, pdfSignatures, pdfFinish, pdfText, groupRow, fileStamp, safeName, C } from "./pdf-kit.js";
 
 let currentFilter = 'month'; // 'week', 'month', or 'year'
@@ -12,15 +13,6 @@ let currentOffset = 0; // Pour la navigation par semaine/mois/année
 let lastRange = null;   // période affichée (pour l'export du détail)
 let pleins = [];        // pleins notés par les conducteurs sur la période affichée
 let pleinsLoad = 0;
-let reportLoad = 0;
-
-// Même jour local que l'historique (« 2026-11-04 »)
-const localDateKey = (date) => {
-    const d = new Date(date);
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-};
-// Saisies de régularisation : pas de vrai déplacement
-const isRegularisation = (p) => p.userName === 'Régularisation' || /^\(Saisie Rapide/.test(p.notes || '');
 
 function formatMinutes(totalMinutes) {
     if (!totalMinutes || totalMinutes < 0) return "0h 0min";
@@ -121,8 +113,6 @@ async function loadTravelReportForPeriod() {
 
     currentPeriodDisplay.textContent = periodText;
     lastRange = { startDate, endDate, periodText };
-    const current = ++reportLoad;
-    document.getElementById('fuel-summary').innerHTML = '';
     const dayKey = (d) => d.toISOString().slice(0, 10); // les bornes de la période sont en UTC
     loadPleins(dayKey(startDate), dayKey(endDate));
 
@@ -134,7 +124,6 @@ async function loadTravelReportForPeriod() {
             where("date_creation", "<=", endDate)
         );
         const [trajetsSnapshot, prices] = await Promise.all([getDocs(trajetsQuery), loadFuelPrices()]);
-        if (current !== reportLoad || !document.getElementById('report-body')) return; // autre période demandée entre-temps
 
         const travelByUser = {};
         trajetsSnapshot.forEach(doc => {
@@ -177,7 +166,7 @@ async function loadTravelReportForPeriod() {
                     <span class="opacity-80">Route : ${formatMinutes(r.min)}</span>
                     ${r.fuel
                         ? `<span class="font-semibold whitespace-nowrap">Carburant : ${euros(r.fuel.cost)}</span>`
-                        : `<span class="opacity-50 whitespace-nowrap">Carburant : —</span>`}
+                        : `<span class="opacity-50 whitespace-nowrap">Passager</span>`}
                 </div>
             </div>`).join('') : `<p class="p-4 text-center opacity-70">Aucun trajet sur cette période.</p>`)
             + (idle.length ? `<p class="text-xs opacity-60 mt-2 px-1">Sans trajet : ${idle.map(r => esc(r.name)).join(', ')}</p>` : '');
@@ -216,7 +205,7 @@ function renderPleins() {
     const plural = (n) => `${n} plein${n > 1 ? 's' : ''}`;
     document.getElementById('fuel-pleins').innerHTML = pleinsHead() + (total.count ? `
         <div class="fu-summary">
-            <div class="fu-stat is-total"><span class="rc-help">Total payé</span><b>${eurosLabel(total.montant)}</b><span class="rc-help">${plural(total.count)} · ${litresLabel(total.litres)} · ${perLitreLabel(total)}</span></div>
+            <div class="fu-stat is-total"><span class="rc-eyebrow">Total payé</span><b>${eurosLabel(total.montant)}</b><span class="rc-help">${plural(total.count)} · ${litresLabel(total.litres)} · ${perLitreLabel(total)}</span></div>
             ${total.plates.map(s => `<div class="fu-stat"><span class="fu-plate-tag">${esc(plateLabel(s.plaque))}</span><b>${eurosLabel(s.montant)}</b><span class="rc-help">${plural(s.count)} · ${litresLabel(s.litres)}</span></div>`).join('')}
         </div>
         <div class="rc-list">${pleins.map(p => pleinRowHTML(p, { who: true })).join('')}</div>`
@@ -234,8 +223,8 @@ async function handlePleinClick(e) {
     }
 }
 
-// --- Coût carburant estimé (même calcul que la Pointeuse LPF) ---------------------------
-// Trajets Firestore -> trajets pour le calcul du carburant (un par compte)
+// --- Coût carburant ------------------------------------------------------------------
+// Trajets Firestore -> trajets pour le calcul du carburant (un par employé)
 function fuelTrips(tripsSnap) {
     const list = [];
     tripsSnap.forEach(d => {
@@ -246,19 +235,19 @@ function fuelTrips(tripsSnap) {
     });
     return list;
 }
-const fuelUsers = (users) => users.map(u => ({ uid: u.uid || u.id, name: u.displayName || '', isDriver: u.isDriver === true }));
+const fuelUsers = (users) => users.map(u => ({ uid: u.id || u.uid, name: u.displayName || '', isDriver: u.isDriver === true }));
 const priceText = (v) => v ? `${v.toFixed(2).replace('.', ',')} €/L` : '—';
 const litresText = (v) => `${Math.round(v || 0)} L`;
 
 function renderFuelSummary(fuel, rows = []) {
-    const totalMin = rows.reduce((s, r) => s + r.min, 0);
     const box = document.getElementById('fuel-summary');
     if (!box) return;
+    const totalMin = rows.reduce((s, r) => s + r.min, 0);
     const noDriver = fuel.byDriver.get(NO_DRIVER);
     const card = (label, value) => `<div class="p-3 rounded-lg" style="background-color: var(--color-background); border: 1px solid var(--color-border);"><div class="text-xs opacity-70">${label}</div><div class="text-base font-bold whitespace-nowrap">${value}</div></div>`;
     box.innerHTML = `
         <div class="p-4 rounded-lg mb-2 text-center" style="background-color: var(--color-background); border: 2px solid var(--color-primary);">
-            <div class="text-sm opacity-80">Coût carburant estimé</div>
+            <div class="text-sm opacity-80">Coût carburant</div>
             <div class="text-3xl font-bold" style="color: var(--color-primary);">${euros(fuel.cost)}</div>
             <div class="text-xs opacity-70 mt-1">${fuel.cars.length} trajet${fuel.cars.length > 1 ? 's' : ''} en voiture · ${fuel.conso} L/100 km</div>
         </div>
@@ -270,12 +259,11 @@ function renderFuelSummary(fuel, rows = []) {
         </div>
         <details class="text-xs opacity-80 mt-2">
             <summary class="cursor-pointer py-1">Comment c'est calculé ?</summary>
-            <p class="mt-1">Les comptes qui font le même trajet le même jour comptent pour 1 voiture, mise sur un seul compte.
-            Prix : moyenne diesel + essence en Belgique de la semaine du trajet (Bulletin pétrolier européen).
-            Les pleins réellement payés sont plus bas, dans « Pleins notés par les conducteurs ».</p>
+            <p class="mt-1">Les employés qui font le même trajet le même jour comptent pour 1 voiture. Le carburant est mis sur une personne
+            de la voiture qui a le permis. Prix : moyenne diesel + essence en Belgique de la semaine du trajet (Bulletin pétrolier européen).</p>
         </details>
         ${fuel.estimated ? '<p class="text-xs mt-1"><strong>Certains prix sont estimés (relevé de la semaine pas encore disponible).</strong></p>' : ''}
-        ${noDriver ? `<p class="text-xs mt-1"><strong>${euros(noDriver.cost)}</strong> sur des trajets de comptes introuvables.</p>` : ''}`;
+        ${noDriver ? `<p class="text-xs mt-1"><strong>${euros(noDriver.cost)}</strong> sur des trajets où personne n'a le permis indiqué (« Sans conducteur connu »).</p>` : ''}`;
 }
 
 // Détail de chaque trajet et de chaque pointage de la période, en CSV (tableur), pour vérifier les km
@@ -293,6 +281,7 @@ async function exportTravelDetail() {
         const names = new Map(users.map(u => [u.id, u.displayName || u.id]));
         const pointages = new Map(pointagesSnap.docs.map(d => [d.id, d.data()]));
         const time = (iso) => iso ? new Date(iso).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) : '';
+        const driver = (p) => p?.isDriver === true ? 'oui' : p?.isDriver === false ? 'non' : '';
         const rows = [];
         const withTrip = new Set();
 
@@ -307,7 +296,7 @@ async function exportTravelDetail() {
             if (p && isRegularisation(p)) notes.push('régularisation');
             rows.push({
                 emp: names.get(t.id_utilisateur) || t.id_utilisateur || '?', day: date ? localDateKey(date) : '', start: time(p?.timestamp),
-                type: t.type === 'retour' ? 'retour dépôt' : 'aller', chantier: p?.chantier || '', profil: p?.userName || '',
+                type: t.type === 'retour' ? 'retour dépôt' : 'aller', chantier: p?.chantier || '', conducteur: driver(p),
                 from: t.adresse_depart || '', to: t.adresse_arrivee || '', km: (t.distance_km || 0).toFixed(2).replace('.', ','),
                 min: t.duree_min || 0, note: notes.join(' · '),
             });
@@ -317,15 +306,16 @@ async function exportTravelDetail() {
             if (withTrip.has(d.id) || isRegularisation(p)) return;
             rows.push({
                 emp: names.get(p.uid) || p.userName || '?', day: localDateKey(p.timestamp), start: time(p.timestamp), type: 'aucun trajet',
-                chantier: p.chantier || '', profil: p.userName || '', from: '', to: '', km: '0,00', min: 0,
+                chantier: p.chantier || '', conducteur: driver(p), from: '', to: '', km: '0,00', min: 0,
                 note: 'pas de trajet vers ce pointage (même chantier que le précédent, adresse introuvable, ou km jamais calculés)',
             });
         });
         rows.sort((a, b) => a.emp.localeCompare(b.emp, 'fr') || a.day.localeCompare(b.day) || a.start.localeCompare(b.start) || (a.type === 'retour dépôt') - (b.type === 'retour dépôt'));
 
         const cell = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-        const header = ['Compte', 'Profil', 'Jour', 'Début pointage', 'Type', 'Chantier', 'Départ', 'Arrivée', 'Km', 'Minutes', 'Remarque'];
-        const lines = rows.map(r => [r.emp, r.profil, r.day, r.start, r.type, r.chantier, r.from, r.to, r.km, r.min, r.note].map(cell).join(';'));
+        const header = ['Employé', 'Jour', 'Début pointage', 'Type', 'Chantier', 'Conducteur', 'Départ', 'Arrivée', 'Km', 'Minutes', 'Règle', 'Remarque'];
+        const lines = rows.map(r => [r.emp, r.day, r.start, r.type, r.chantier, r.conducteur, r.from, r.to, r.km, r.min,
+            r.day && r.day < NEW_KM_RULES_SINCE ? 'avant le 26/10 : pas de retour au dépôt' : 'avec retour au dépôt', r.note].map(cell).join(';'));
         const csv = '﻿' + [header.map(cell).join(';'), ...lines].join('\r\n');
         const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
         const link = document.createElement('a');
@@ -365,7 +355,7 @@ async function exportTravelPdf() {
         const fuel = computeFuelCost(fuelTrips(tripsSnap), fuelUsers(users), prices);
         const fuelOf = (uid) => fuel.byDriver.get(uid);
         const siteByAddress = new Map(chantiers.filter(c => c.address).map(c => [c.address, c.name]));
-        const place = (address, fallback) => fallback || siteByAddress.get(address) || address || '?';
+        const place = (address, fallback) => address === DEPOT_ADDRESS ? 'Dépôt' : (fallback || siteByAddress.get(address) || address || '?');
         const km = (v) => `${(v || 0).toFixed(1).replace('.', ',')} km`;
         const time = (d) => d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
 
@@ -400,22 +390,23 @@ async function exportTravelPdf() {
         const totalKm = people.reduce((s, u) => s + u.km, 0);
         const totalMin = people.reduce((s, u) => s + u.min, 0);
         const totalTrips = people.reduce((s, u) => s + u.trips.length, 0);
-        const rulesNote = 'Km et temps de route de chaque compte';
+        const rulesNote = startDate < new Date(`${NEW_KM_RULES_SINCE}T00:00:00`)
+            ? 'Retour au dépôt compté à partir du 26/10/2026' : 'Retour au dépôt compris';
 
         const doc = await createPdf('portrait');
-        let y = pdfHeader(doc, { title: 'Rapport kilomètres', right: [periodText.charAt(0).toUpperCase() + periodText.slice(1), `${people.length} compte${people.length > 1 ? 's' : ''} · ${totalTrips} trajets`] });
+        let y = pdfHeader(doc, { title: 'Rapport kilomètres', right: [periodText.charAt(0).toUpperCase() + periodText.slice(1), `${people.length} employé${people.length > 1 ? 's' : ''} · ${totalTrips} trajets`] });
         y = pdfStats(doc, y, [
             ['Kilomètres', km(totalKm)],
             ['Temps de route', formatMinutes(totalMin), C.DARK],
             ['Trajets', String(totalTrips), C.DARK],
-            ['Carburant estimé', euros(fuel.cost)],
+            ['Carburant', euros(fuel.cost)],
         ]);
 
         // Synthèse
-        y = pdfSection(doc, y + 2, 'Synthèse par compte', rulesNote);
+        y = pdfSection(doc, y + 2, 'Synthèse par employé', rulesNote);
         y = pdfTable(doc, {
             startY: y + 1,
-            head: [['Compte', 'Jours', 'Trajets', 'Km', 'Temps de route', 'Km / jour', 'Carburant']],
+            head: [['Employé', 'Jours', 'Trajets', 'Km', 'Temps de route', 'Km / jour', 'Carburant']],
             body: people.map(u => [pdfText(u.name), String(u.days), String(u.trips.length), km(u.km), formatMinutes(u.min), km(u.km / u.days), fuelOf(u.uid) ? euros(fuelOf(u.uid).cost) : '-']),
             columnStyles: {
                 0: { cellWidth: 'auto', fontStyle: 'bold', textColor: C.DARK },
@@ -427,7 +418,7 @@ async function exportTravelPdf() {
         });
         y = pdfTotal(doc, y + 6, `Total · ${formatMinutes(totalMin)} de route`, km(totalKm));
 
-        // Coût carburant estimé (compté par voiture, mis sur un des comptes de la voiture)
+        // Coût carburant (compté par voiture, mis sur une personne qui a le permis)
         if (fuel.cars.length) {
             y = pdfSection(doc, y + 4, 'Coût carburant', `${fuel.conso} L/100 km · prix moyen diesel + essence (Belgique)`);
             y = pdfStats(doc, y + 2, [
@@ -437,11 +428,11 @@ async function exportTravelPdf() {
                 ['Coût carburant', euros(fuel.cost)],
             ]);
             const drivers = [...fuel.byDriver.entries()]
-                .map(([uid, d]) => ({ name: uid === NO_DRIVER ? 'Compte introuvable' : (names.get(uid) || '?'), ...d }))
+                .map(([uid, d]) => ({ name: uid === NO_DRIVER ? 'Sans conducteur connu' : (names.get(uid) || '?'), ...d }))
                 .sort((a, b) => b.cost - a.cost);
             y = pdfTable(doc, {
                 startY: y + 1,
-                head: [['Compte', 'Trajets en voiture', 'Km', 'Litres', 'Carburant']],
+                head: [['Conducteur (a le permis)', 'Trajets en voiture', 'Km', 'Litres', 'Carburant']],
                 body: drivers.map(d => [pdfText(d.name), String(d.cars), km(d.km), litresText(d.litres), euros(d.cost)]),
                 columnStyles: {
                     0: { cellWidth: 'auto', fontStyle: 'bold', textColor: C.DARK },
@@ -493,7 +484,7 @@ async function exportTravelPdf() {
                 columnStyles: { 0: { cellWidth: 16 }, 1: { cellWidth: 'auto' }, 2: { cellWidth: 16, textColor: C.MUTED }, 3: { cellWidth: 18, halign: 'right', textColor: C.MUTED }, 4: { cellWidth: 22, halign: 'right' } },
             });
             yy = pdfTotal(doc, yy + 6, `Total ${u.name}`, km(u.km));
-            if (fuelOf(u.uid)) pdfTotal(doc, yy - 4, `Carburant estimé (${fuelOf(u.uid).cars} trajets en voiture)`, euros(fuelOf(u.uid).cost));
+            if (fuelOf(u.uid)) pdfTotal(doc, yy - 4, `Carburant payé comme conducteur (${fuelOf(u.uid).cars} trajets en voiture)`, euros(fuelOf(u.uid).cost));
         });
 
         pdfFinish(doc, `Rapport kilomètres · ${periodText}`, `Rapport_km_${safeName(periodText)}_${fileStamp()}.pdf`);

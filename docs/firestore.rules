@@ -1,7 +1,8 @@
 rules_version = '2';
-// VERSION DES RÈGLES : 2026-11-25 (v2.5.3) — cette ligne doit apparaître dans la console après « Publier ».
-// Règles Firestore COMPLÈTES de la Pointeuse (projet pointeuse-ldpr), sur le modèle de la Pointeuse LPF,
-// adaptées aux comptes partagés par plusieurs profils.
+// VERSION DES RÈGLES : 2026-11-29 (v4.18.0) — cette ligne doit apparaître dans la console après « Publier ».
+// Règles Firestore COMPLÈTES de la Pointeuse (projet pointeuse-ldpr) : celles de la Pointeuse LPF,
+// adaptées aux comptes partagés par plusieurs profils (messagerie par profil, pointages lisibles par les comptes
+// validés pour la suggestion « tu étais avec lui ? » qui cherche le nom du PROFIL) + demandes du site public.
 // À coller dans la console Firebase → Firestore Database → Règles (remplace tout), puis « Publier ».
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -19,13 +20,17 @@ service cloud.firestore {
              get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'approved';
     }
 
-    // 1. LECTURE GÉNÉRALE : comptes validés seulement. Les collections de la liste ont leurs propres règles
-    //    (sinon cette règle, qui s'additionne aux autres, laisserait lire les messages ou les pleins des autres).
+
+    // 1. LECTURE : comptes validés seulement. « affinites » (9), la messagerie (3), « users » (2), les retours
+    //    clients (10), les résumés (11), les pleins de carburant (13), les demandes du site (15) et les erreurs (7)
+    //    ont leurs propres règles : sinon cette règle générale (les règles s'additionnent) laisserait lire les
+    //    messages ou les jetons des autres. Les pointages restent lisibles (suggestion par nom de profil).
     match /{collection}/{document=**} {
-      allow read: if isApproved() && !(collection in ['chats', 'users', 'retoursClients', 'pleins', 'pleinsPhotos', 'appointments', 'errorLogs']);
+      allow read: if isApproved() && !(collection in ['affinites', 'chats', 'users', 'retoursClients', 'resumesJour', 'pleins', 'pleinsPhotos', 'appointments', 'errorLogs']);
     }
 
-    // 2. COMPTES : impossible de changer soi-même son rôle, son statut, sa visibilité ou ses heures de contrat.
+    // 2. COMPTES : impossible de changer soi-même son rôle, son statut, sa visibilité, ses heures de contrat,
+    //    les compétences notées par l'admin ou le statut super admin.
     //    Le compte peut gérer ses profils, leurs codes, la version vue, son nom et son e-mail.
     match /users/{userId} {
       // Sa propre fiche reste lisible en attente de validation (écran « compte en attente »)
@@ -38,8 +43,16 @@ service cloud.firestore {
                     && request.resource.data.get('status', null) == resource.data.get('status', null)
                     && request.resource.data.get('visibility', null) == resource.data.get('visibility', null)
                     && request.resource.data.get('contractHours', null) == resource.data.get('contractHours', null)
+                    && request.resource.data.get('skillsAdmin', null) == resource.data.get('skillsAdmin', null)
                     && request.resource.data.get('superAdmin', null) == resource.data.get('superAdmin', null));
       allow delete: if isAdmin();
+      // Jetons de notification : chacun gère seulement ceux de ses appareils ; le serveur (admin SDK) lit les autres
+      match /pushTokens/{token} {
+        allow read, delete: if isOwner(userId);
+        allow create, update: if isOwner(userId)
+                              && request.resource.data.keys().hasOnly(['platform', 'createdAt', 'lastSeen'])
+                              && request.resource.data.platform in ['android', 'ios', 'desktop'];
+      }
     }
 
     // 3. MESSAGERIE PAR PROFIL : discussions à deux et groupes entre profils (deux profils d'un même compte
@@ -169,12 +182,17 @@ service cloud.firestore {
       allow delete: if isAdmin() || (isApproved() && resource.data.userId == request.auth.uid);
     }
 
-    // 6. PLANNING : l'admin gère tout ; l'employé qui annule son congé retire les jours de congé liés
+    // 6. PLANNING : l'admin gère tout ; l'employé ajoute/retire ses propres chantiers
+    //    et retire les jours de congé liés à sa demande quand il l'annule
     match /planning/{docId} {
-      allow create, update: if isAdmin();
-      allow delete: if isAdmin() || (isApproved()
-                    && resource.data.get('id_leaveRequest', '') != ''
-                    && get(/databases/$(database)/documents/leaveRequests/$(resource.data.id_leaveRequest)).data.userId == request.auth.uid);
+      allow write: if isAdmin();
+      allow create: if isApproved()
+                    && request.resource.data.addedByEmployee == true
+                    && request.resource.data.addedByUid == request.auth.uid;
+      allow delete: if isAuthenticated() && (
+                       resource.data.get('addedByUid', '') == request.auth.uid
+                    || (resource.data.get('id_leaveRequest', '') != ''
+                        && get(/databases/$(database)/documents/leaveRequests/$(resource.data.id_leaveRequest)).data.userId == request.auth.uid));
     }
 
     // 7. SUIVI DES ERREURS : chacun envoie les siennes, l'admin les lit et les efface
@@ -191,17 +209,29 @@ service cloud.firestore {
     match /notifications/{docId} { allow write: if isAdmin(); }
     match /counters/{docId} { allow write: if isAdmin(); }
 
-    // 9. DEMANDES DU SITE PUBLIC (page admin « Demandes site ») : le site les envoie, l'admin les lit et les traite.
-    //    Le site peut écrire sans compte : seule une nouvelle demande « en_attente » est acceptée.
-    match /appointments/{rdvId} {
-      allow read, update, delete: if isAdmin();
-      allow create: if request.resource.data.get('status', '') == 'en_attente'
-                    && request.resource.data.size() <= 30;
+    // 9. COLLÈGUES APPRÉCIÉS (planification automatique) : privé
+    //    L'employé lit et modifie sa liste ; l'admin les lit toutes.
+    match /affinites/{userId} {
+      allow read: if isOwner(userId) || isAdmin();
+      allow write: if isOwner(userId)
+                   && request.resource.data.keys().hasOnly(['like', 'updatedAt'])
+                   && request.resource.data.like is list;
     }
 
-    // 10. RETOURS CLIENTS : l'admin crée, annule et supprime ; chaque compte lit seulement les siens
-    //     (l'appli n'affiche ensuite que ceux du profil actif). L'employé peut seulement marquer « lu » (une fois)
-    //     puis répondre (une fois, 1000 caractères au plus).
+    // 11. RÉSUMÉS QUOTIDIENS DES HEURES : calculés par le serveur (functions/index.js), lus par l'admin seulement
+    match /resumesJour/{day} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    // 12. DURÉES DES PASSAGES PAR CHANTIER : calculées par le serveur, lisibles par les comptes validés (règle 1),
+    //     aucun nom de personne dedans ; personne n'écrit depuis l'appli.
+    match /dureesChantiers/{chantier} {
+      allow write: if false;
+    }
+
+    // 10. RETOURS CLIENTS : l'admin crée, annule et supprime ; chaque employé lit seulement les siens.
+    //     L'employé peut seulement marquer « lu » (une fois) puis répondre (une fois, 1000 caractères au plus).
     match /retoursClients/{retourId} {
       function own() { return isApproved() && resource.data.uid == request.auth.uid && resource.data.get('cancelled', false) == false; }
       function changed() { return request.resource.data.diff(resource.data).affectedKeys(); }
@@ -220,8 +250,9 @@ service cloud.firestore {
                         && request.resource.data.replyAt == request.time)));
     }
 
-    // 11. PLEINS DE CARBURANT : chacun lit et supprime seulement les siens, l'admin lit et supprime tout.
-    //     Un plein noté ne se modifie pas (on le supprime et on le refait). La photo est à part (même identifiant).
+    // 13. PLEINS DE CARBURANT : le conducteur note ses pleins (page « Carburant ») ; il lit et supprime seulement
+    //     les siens, l'admin lit et supprime tout. Un plein noté ne se modifie pas (on le supprime et on le refait).
+    //     La photo de la pompe ou du ticket est à part (pleinsPhotos, même identifiant) pour alléger les listes.
     match /pleins/{pleinId} {
       allow read: if isAdmin() || (isApproved() && resource.data.uid == request.auth.uid);
       allow create: if isApproved()
@@ -242,6 +273,43 @@ service cloud.firestore {
                     && request.resource.data.photo is string
                     && request.resource.data.photo.matches('^data:image/jpeg;base64,.*');
       allow delete: if isAdmin() || (isApproved() && resource.data.uid == request.auth.uid);
+    }
+
+    // 14. FICHES DE CONTRÔLE : une par chantier et par jour (id « chantierId_AAAA-MM-JJ »), lisible par les comptes
+    //     validés (règle 1). L'équipe sur place la crée et la complète ; seule la personne qui la valide peut la
+    //     passer en « validee » (à son nom), et une fiche validée ne change plus. L'admin peut tout corriger.
+    //     L'appli Les Petites Fées note l'envoi au client (envoyeeLe) avec son compte de service (hors règles).
+    match /fichesControle/{ficheId} {
+      function ficheOk(d) {
+        return d.chantierId is string && d.date is string && d.date.size() == 10
+            && ficheId == d.chantierId + '_' + d.date
+            && d.modele in ['A1', 'A2', 'B1', 'G1']
+            && d.get('statut', 'a_remplir') in ['a_remplir', 'en_cours', 'validee']
+            && d.get('observations', '') is string && d.get('observations', '').size() <= 600
+            && !('envoyeeLe' in d);
+      }
+      allow create: if isAdmin() || (isApproved() && ficheOk(request.resource.data)
+                    && request.resource.data.get('statut', 'a_remplir') != 'validee');
+      allow update: if isAdmin() || (isApproved()
+                    && resource.data.get('statut', '') != 'validee'
+                    && ficheOk(request.resource.data)
+                    && request.resource.data.chantierId == resource.data.chantierId
+                    && request.resource.data.date == resource.data.date
+                    && (request.resource.data.get('statut', '') != 'validee'
+                        || request.resource.data.responsableUid == request.auth.uid));
+      allow delete: if isAdmin();
+    }
+    // Rotation : dernière fiche remplie par chacun sur ce chantier (qui remplit la prochaine)
+    match /fichesRotation/{chantierId} {
+      allow write: if isApproved();
+    }
+
+    // 15. DEMANDES DU SITE PUBLIC (page admin « Demandes site ») : le site les envoie, l'admin les lit et les traite.
+    //    Le site peut écrire sans compte : seule une nouvelle demande « en_attente » est acceptée.
+    match /appointments/{rdvId} {
+      allow read, update, delete: if isAdmin();
+      allow create: if request.resource.data.get('status', '') == 'en_attente'
+                    && request.resource.data.size() <= 30;
     }
   }
 }

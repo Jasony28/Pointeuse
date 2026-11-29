@@ -1,4 +1,8 @@
+# Fichiers générés (ne pas mettre sur GitHub)
 node_modules/
-functions/node_modules/
-*.log
-.firebase/
+www/
+android/
+
+# Clés de signature : JAMAIS dans le dépôt (il est public)
+*.jks
+*.keystore
