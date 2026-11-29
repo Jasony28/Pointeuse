@@ -1,0 +1,26 @@
+{
+  "name": "pointeuse-ldpr",
+  "version": "3.8.3",
+  "private": true,
+  "description": "Pointeuse — application web + applis iPhone / Android (Capacitor)",
+  "scripts": {
+    "build": "node scripts/build-www.mjs",
+    "test": "node --test tests/auto-planner.test.mjs tests/notify-rules.test.mjs tests/day-summaries.test.mjs tests/admin-rules.test.mjs tests/fuel-cost.test.mjs tests/pleins.test.mjs tests/fiches-controle.test.mjs",
+    "bench": "node scripts/bench-planner.mjs",
+    "css": "npx -y tailwindcss@3.4.17 -i styles/tailwind.src.css -o styles/tailwind.css --minify",
+    "ios:init": "npm run build && npx cap add ios",
+    "ios": "npm run build && npx cap sync ios && npx cap open ios",
+    "android:init": "npm run build && npx cap add android",
+    "android": "npm run build && npx cap sync android && npx cap open android"
+  },
+  "dependencies": {
+    "@capacitor/android": "^7.0.0",
+    "@capacitor/core": "^7.0.0",
+    "@capacitor/filesystem": "^7.0.0",
+    "@capacitor/ios": "^7.0.0",
+    "@capacitor/share": "^7.0.0"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^7.0.0"
+  }
+}

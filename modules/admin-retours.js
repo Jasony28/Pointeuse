@@ -1,7 +1,7 @@
 // Admin → Retours clients : tous les retours, compteur par employé, filtres, annuler / supprimer.
 import { doc, updateDoc, deleteDoc, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.5.0/firebase-firestore.js";
 import { db, pageContent, showConfirmationModal, showInfoModal, showToast, navigateTo } from "../app.js";
-import { escapeHTML } from './html-utils.js';
+import { escapeHTML } from './work-profile.js';
 import { RETOURS, LEVELS, ACTIVE_MONTHS, getAllRetours, isActive, levelPill, dayLabel, whenLabel, retourBodyHTML, openPhoto } from './retours-clients.js';
 
 let retours = [];
@@ -58,23 +58,15 @@ export async function render(params = {}) {
     renderAll();
 }
 
-// Une personne = un compte + un profil (un compte partagé a plusieurs profils). Le filtre accepte aussi
-// un identifiant de compte seul (venant de l'historique d'un compte) : tous ses profils sont alors gardés.
-const personKey = (r) => `${r.uid}|${(r.userName || '').trim().toLowerCase()}`;
-const isOfPerson = (r, key) => key === personKey(r) || key === r.uid;
-
 function people() {
     const map = new Map();
-    retours.forEach(r => { if (!map.has(personKey(r))) map.set(personKey(r), r.userName || 'Employé'); });
+    retours.forEach(r => { if (!map.has(r.uid)) map.set(r.uid, r.userName || 'Employé'); });
     return [...map.entries()].sort((a, b) => a[1].localeCompare(b[1]));
 }
 
 function renderAll() {
     const select = document.getElementById('rcFilterUser');
-    const list = people();
-    select.innerHTML = `<option value="">Toute l'équipe</option>`
-        + (filters.uid && !filters.uid.includes('|') ? `<option value="${escapeHTML(filters.uid)}">Tous les profils du compte</option>` : '')
-        + list.map(([key, name]) => `<option value="${escapeHTML(key)}">${escapeHTML(name)}</option>`).join('');
+    select.innerHTML = `<option value="">Toute l'équipe</option>` + people().map(([uid, name]) => `<option value="${uid}">${escapeHTML(name)}</option>`).join('');
     select.value = filters.uid;
     renderList();
 }
@@ -82,13 +74,13 @@ function renderAll() {
 function renderStats() {
     const box = document.getElementById('rcStats');
     const rows = people().map(([uid, name]) => {
-        const active = retours.filter(r => personKey(r) === uid && isActive(r));
+        const active = retours.filter(r => r.uid === uid && isActive(r));
         const unread = active.filter(r => !r.readAt).length;
         const worst = active.reduce((m, r) => Math.max(m, r.level || 1), 0);
         const marks = [...active].sort((a, b) => (b.level || 1) - (a.level || 1)).slice(0, 6).map(r => `<span class="rc-mark-${r.level || 1}"></span>`);
         while (marks.length < 6) marks.push('<span></span>');
         return { uid, name, count: active.length, html: `
-            <button type="button" class="rc-stat ${filters.uid === uid ? 'is-selected' : ''}" data-stat-uid="${escapeHTML(uid)}">
+            <button type="button" class="rc-stat ${filters.uid === uid ? 'is-selected' : ''}" data-stat-uid="${uid}">
                 <span class="rc-stat-top"><b>${escapeHTML(name)}</b>${worst === 3 ? levelPill(3) : unread ? `<span class="rc-pill rc-st-unread">${unread} non lu${unread > 1 ? 's' : ''}</span>` : ''}</span>
                 <span class="rc-help">${active.length ? `${active.length} retour${active.length > 1 ? 's' : ''} sur ${ACTIVE_MONTHS} mois` : 'Aucun retour en cours'}</span>
                 <span class="rc-meter" aria-hidden="true">${marks.join('')}</span>
@@ -99,7 +91,7 @@ function renderStats() {
 }
 
 function matches(r) {
-    if (filters.uid && !isOfPerson(r, filters.uid)) return false;
+    if (filters.uid && r.uid !== filters.uid) return false;
     if (filters.level && String(r.level) !== filters.level) return false;
     if (filters.status === 'cancelled') return !!r.cancelled;
     if (r.cancelled) return false;
@@ -159,7 +151,7 @@ async function handleListClick(e) {
     try {
         if (btn.dataset.history) {
             const r = retours.find(x => x.uid === btn.dataset.history);
-            navigateTo('user-history', { userId: r.uid, userName: r.userName, viewAll: false });
+            navigateTo('user-history', { userId: r.uid, userName: r.userName });
         } else if (btn.dataset.cancel) {
             const ok = await showConfirmationModal("Annuler ce retour ?", "Il ne comptera plus et disparaîtra de l'appli de l'employé. Tu pourras le rétablir dans le filtre « Annulés ».");
             if (!ok) return;

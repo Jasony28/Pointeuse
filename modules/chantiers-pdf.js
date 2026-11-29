@@ -1,7 +1,8 @@
 // Export PDF de tous les chantiers (Admin → Chantiers → « Exporter en PDF »).
 // A4 paysage : un tableau des chantiers actifs puis un des archivés, triés par nom,
-// avec toutes les données de la fiche (adresse, GPS, durée, horaires, codes, infos). Même export que la Pointeuse LPF.
+// avec toutes les données de la fiche (adresse, GPS, durée, équipe, horaires, tâches, codes, infos, e-mail).
 import { createPdf, pdfHeader, pdfStats, pdfSection, pdfTable, pdfFinish, pdfText, C } from "./pdf-kit.js";
+import { THEMES, NEED_LABELS } from "./work-profile.js";
 
 
 const clean = pdfText;
@@ -22,9 +23,18 @@ function scheduleText(c) {
     return parts.join('\n') || '-';
 }
 
+function needsText(c) {
+    const needs = c.skillNeeds || {};
+    return THEMES.filter(t => needs[t.key] >= 2)
+        .sort((a, b) => needs[b.key] - needs[a.key])
+        .map(t => `${t.label} (${NEED_LABELS[needs[t.key]].toLowerCase()})`)
+        .join('\n') || '-';
+}
+
 function rowFor(c, index) {
     const tags = [];
     if (c.isHideable) tags.push('Hors forfait');
+    if (c.source === 'lpf' || c.lpfGiteId) tags.push('Petites Fées');
     const name = clean(c.name) || '(sans nom)';
     const durationTeam = [formatHours(c.totalHeuresPrevues), c.teamSize ? `${c.teamSize} pers.` : ''].filter(Boolean).join('\n') || '-';
     const notes = [
@@ -39,6 +49,7 @@ function rowFor(c, index) {
             !c.address ? '-' : c.coordinates?.lat ? 'OK' : 'Manquant',
             durationTeam,
             scheduleText(c),
+            needsText(c),
             (c.keyboxCodes || []).map(clean).filter(Boolean).join('\n') || '-',
             notes,
         ],
@@ -47,7 +58,7 @@ function rowFor(c, index) {
     };
 }
 
-const COLUMNS = ['N°', 'Chantier', 'Adresse', 'GPS', 'Durée / équipe', 'Horaires', 'Codes & accès', 'Infos'];
+const COLUMNS = ['N°', 'Chantier', 'Adresse', 'GPS', 'Durée / équipe', 'Horaires', 'Tâches importantes', 'Codes & accès', 'Infos'];
 
 export async function exportChantiersPdf(chantiers) {
     const doc = await createPdf('landscape');
@@ -80,13 +91,14 @@ export async function exportChantiersPdf(chantiers) {
             alternateRowStyles: { fillColor: [248, 250, 252] },
             columnStyles: {
                 0: { cellWidth: 8, halign: 'center', textColor: C.MUTED },
-                1: { cellWidth: 44, fontStyle: 'bold', textColor: C.DARK },
-                2: { cellWidth: 60 },
+                1: { cellWidth: 38, fontStyle: 'bold', textColor: C.DARK },
+                2: { cellWidth: 50 },
                 3: { cellWidth: 17, halign: 'center' },
-                4: { cellWidth: 22 },
-                5: { cellWidth: 30 },
-                6: { cellWidth: 36 },
-                7: { cellWidth: 'auto' },
+                4: { cellWidth: 20 },
+                5: { cellWidth: 26 },
+                6: { cellWidth: 32 },
+                7: { cellWidth: 32 },
+                8: { cellWidth: 'auto' },
             },
             didParseCell: (data) => {
                 if (data.section !== 'body') return;

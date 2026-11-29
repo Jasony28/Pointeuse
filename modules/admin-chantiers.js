@@ -2,10 +2,13 @@ import { collection, query, orderBy, getDocs, addDoc, updateDoc, doc, serverTime
 import { db, pageContent, showInfoModal, showConfirmationModal, showToast } from "../app.js";
 import { getGoogleMapsUrl } from "./utils.js";
 import { getActiveChantiers } from "./data-service.js";
+import { clearTripCaches, findDaysUsingAddress, rebuildDayTrips, geocodeDetails, crowDistanceKm, DEPOT_ADDRESS } from "./trips.js";
+import { isValidEmail, mailButtonHTML } from "./mail.js";
+import { pendingAddressFixes } from "./address-fixes.js";
 import { exportChantiersPdf } from "./chantiers-pdf.js";
+import { THEMES, NEED_PRESETS, DEFAULT_TEAM_SIZE, needRowHTML } from "./work-profile.js";
+import { MODELES, MODELE_SUGGERE, ficheConfig } from "./fiches-controle.js";
 
-// Token Mapbox
-const MAPBOX_TOKEN = "pk.eyJ1IjoiamFzb255MjgiLCJhIjoiY21lMDcyYWhzMDIyODJsczl0cmM0aTVjciJ9.V14cJXdBNoq3yAQTDeUg-A";
 
 // Champs horaires d'un chantier (lus aussi par planning-optimizer.js — ne pas renommer) :
 //  - fixedAppointment : heure de début imposée (RDV), "HH:MM"
@@ -33,6 +36,7 @@ const icon = {
     restore: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>',
     pin: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0z"/><circle cx="12" cy="10" r="3"/></svg>',
     clock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
+    fiche: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M9 3v2h6V3M8.5 12l2 2 4.5-4.5M8 18h8"/></svg>',
     x: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg>',
 };
 
@@ -48,6 +52,10 @@ export async function render() {
                     <button id="exportChantiersPdfBtn" class="btn btn-secondary">
                         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="pointer-events: none;"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M12 12v6M9 15l3 3 3-3"/></svg>
                         Exporter en PDF
+                    </button>
+                    <button id="checkAddressesBtn" class="btn btn-secondary">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="pointer-events: none;"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0z"/><path d="m9 10 2 2 4-4"/></svg>
+                        Vérifier les adresses
                     </button>
                     <button id="openAddChantierBtn" class="btn btn-primary">
                         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true" style="pointer-events: none;"><path d="M12 5v14M5 12h14"/></svg>
@@ -67,7 +75,23 @@ export async function render() {
                 </div>
             </div>
 
+            <div id="addressFixes"></div>
             <div id="chantiersGrid" class="site-grid"></div>
+        </div>
+
+        <div id="addressCheckModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="addressCheckTitle">
+            <div class="modal-panel modal-panel-lg">
+                <div class="modal-body space-y-3">
+                    <div>
+                        <h3 id="addressCheckTitle" class="modal-title">Vérification des adresses</h3>
+                        <p class="modal-text">Chaque adresse des chantiers actifs est recherchée sur la carte, comme pour le calcul des kilomètres. Les distances sont à vol d'oiseau depuis le dépôt (Marche-en-Famenne).</p>
+                    </div>
+                    <div id="addressCheckList" class="space-y-2"></div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" id="closeAddressCheckBtn" class="btn btn-secondary">Fermer</button>
+                </div>
+            </div>
         </div>
 
         <!-- Fiche détaillée -->
@@ -82,6 +106,10 @@ export async function render() {
                 <div id="modalChantierAddressContainer">
                     <h4 class="kpi-label">Adresse</h4>
                     <a id="modalChantierAddress" href="#" target="_blank" rel="noopener noreferrer" class="site-address-link" style="color: var(--color-primary);"></a>
+                </div>
+                <div id="modalChantierEmailContainer">
+                    <h4 class="kpi-label">E-mail du client</h4>
+                    <div class="mail-row"><span id="modalChantierEmail" class="mail-address"></span><span id="modalChantierEmailBtn"></span></div>
                 </div>
                 <div>
                     <h4 class="kpi-label">Codes & accès</h4>
@@ -112,6 +140,11 @@ export async function render() {
                             <label for="formAddress" class="field-label">Adresse précise</label>
                             <input id="formAddress" type="text" class="input" placeholder="ex : Rue de la Gare 12, 6900 Marche-en-Famenne" autocomplete="off">
                             <p id="formGeoStatus" class="field-hint">Utilisée pour l'itinéraire et le calcul des kilomètres.</p>
+                        </div>
+                        <div class="field">
+                            <label for="formEmail" class="field-label">E-mail du client <span class="field-optional">(optionnel)</span></label>
+                            <input id="formEmail" type="email" inputmode="email" class="input" placeholder="ex : client@gmail.com" autocomplete="off" autocapitalize="off" spellcheck="false">
+                            <p class="field-hint">Les employés pourront lui envoyer un e-mail en un clic depuis la fiche du chantier.</p>
                         </div>
                         <div class="field">
                             <label for="formHours" class="field-label">Durée prévue par passage</label>
@@ -149,6 +182,47 @@ export async function render() {
                     </div>
 
                     <div class="form-section">
+                        <div>
+                            <h4 class="form-section-title">Équipe & tâches <span>(pour la planification automatique)</span></h4>
+                            <p class="field-hint">L'algorithme envoie au moins une personne à l'aise sur chaque tâche importante.</p>
+                        </div>
+                        <div class="field">
+                            <label for="formTeamSize" class="field-label">Nombre de personnes</label>
+                            <div class="input-suffix">
+                                <input id="formTeamSize" type="number" min="1" max="6" step="1" class="input" placeholder="${DEFAULT_TEAM_SIZE}">
+                                <span>personnes</span>
+                            </div>
+                        </div>
+                        <div class="field">
+                            <span class="field-label">Type de lieu (remplit les tâches)</span>
+                            <div class="wp-chips">${Object.keys(NEED_PRESETS).map(name => `<button type="button" class="wp-chip" data-preset="${name}">${name}</button>`).join('')}</div>
+                        </div>
+                        <div id="formNeeds"></div>
+                    </div>
+
+                    <div class="form-section">
+                        <div>
+                            <h4 class="form-section-title">${icon.fiche} Fiche de contrôle <span>(remplie à chaque passage)</span></h4>
+                            <p class="field-hint">Un employé de l'équipe la remplit à tour de rôle. Sa sortie attend la fiche, puis elle part au client avec le mail « Nettoyage effectué » du soir.</p>
+                        </div>
+                        <div class="field">
+                            <span class="field-label">Modèle</span>
+                            <div class="wp-chips" id="formFicheModeles">${Object.values(MODELES).map(m => `<button type="button" class="wp-chip" data-fiche-modele="${m.code}" aria-pressed="false">${m.code} · ${m.court}</button>`).join('')}<button type="button" class="wp-chip" data-fiche-modele="" aria-pressed="true">Pas de fiche</button></div>
+                            <p class="field-hint" id="formFicheSuggestion"></p>
+                        </div>
+                        <div id="formFicheDetails" hidden>
+                            <div class="field">
+                                <label for="formFicheZone" class="field-label">Local / zone <span class="field-optional">(écrit sur la fiche)</span></label>
+                                <input id="formFicheZone" type="text" class="input" maxlength="80" placeholder="ex : Hall, couloirs et escaliers" autocomplete="off">
+                            </div>
+                            <div class="field">
+                                <span class="field-label">Hors prestation <span class="field-optional">(cochées S.O. d'office, l'employé n'y touche pas)</span></span>
+                                <div class="fc-so" id="formFicheHors"></div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="form-section">
                         <div class="field">
                             <label class="field-label" for="formNewCode">Codes & accès</label>
                             <div class="flex items-center gap-2">
@@ -183,11 +257,10 @@ export async function render() {
 async function geocodeAddress(address) {
     if (!address) return null;
     try {
-        const url = `https://api.mapbox.com/geocoding/v5/mapbox.places/${encodeURIComponent(address)}.json?access_token=${MAPBOX_TOKEN}&limit=1&country=BE`;
-        const response = await fetch(url);
-        const data = await response.json();
-        if (data.features && data.features.length > 0) {
-            const [lng, lat] = data.features[0].center;
+        // Même recherche que pour les kilomètres (commune de l'adresse respectée)
+        const geo = await geocodeDetails(address);
+        if (geo) {
+            const [lng, lat] = geo.center;
             return { lat, lng };
         }
     } catch (e) {
@@ -204,9 +277,34 @@ async function loadChantiers() {
         const snapshot = await getDocs(q);
         chantiersCache = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
         displayChantiers();
+        renderAddressFixes();
+        locateMissingGps();
     } catch (error) {
         console.error("Erreur chargement:", error);
         grid.innerHTML = `<p class="hours-empty">Erreur de chargement des chantiers.</p>`;
+    }
+}
+
+// GPS automatique : les chantiers actifs avec une adresse mais sans point GPS (souvent créés par
+// Les Petites Fées) sont localisés en arrière-plan. Seul un résultat dont la commune / le code postal
+// est reconnu est enregistré ; une adresse introuvable n'est pas réessayée tant qu'elle ne change pas.
+async function locateMissingGps() {
+    const todo = chantiersCache.filter(c => c.status === 'active' && c.address && !c.coordinates?.lat && c.gpsFailedFor !== c.address).slice(0, 40);
+    let found = 0;
+    for (const c of todo) {
+        try {
+            const geo = await geocodeDetails(c.address);
+            const update = geo?.matched ? { coordinates: { lat: geo.center[1], lng: geo.center[0] } } : { gpsFailedFor: c.address };
+            await updateDoc(doc(db, "chantiers", c.id), update);
+            Object.assign(c, update);
+            if (update.coordinates) found++;
+        } catch (e) {
+            console.warn("GPS automatique impossible pour", c.name, e);
+        }
+    }
+    if (found) {
+        displayChantiers();
+        showToast(`${found} chantier${found > 1 ? 's' : ''} localisé${found > 1 ? 's' : ''} automatiquement (GPS).`, 'success');
     }
 }
 
@@ -240,6 +338,9 @@ function chipsHTML(chantier) {
     else if (chantier.timeWindowStart) chips.push(`<span class="cchip is-window">Dès ${escapeHTML(chantier.timeWindowStart)}</span>`);
     else if (chantier.timeWindowEnd) chips.push(`<span class="cchip is-window">Fini avant ${escapeHTML(chantier.timeWindowEnd)}</span>`);
     if (chantier.isHideable) chips.push(`<span class="cchip is-hidden">Hors forfait</span>`);
+    const fiche = ficheConfig(chantier);
+    if (fiche) chips.push(`<span class="cchip is-window" title="Fiche de contrôle remplie à chaque passage">Fiche ${fiche.modele} · ${escapeHTML(MODELES[fiche.modele].court)}</span>`);
+    if (chantier.source === 'lpf' || chantier.lpfGiteId) chips.push(`<span class="cchip" title="Fiche remplie automatiquement depuis Les Petites Fées">🧚 Petites Fées</span>`);
     if (chantier.address && !chantier.coordinates?.lat) chips.push(`<span class="cchip is-warning" title="L'adresse n'a pas été localisée : itinéraire et kilomètres impossibles">GPS manquant</span>`);
     if (!chantier.address) chips.push(`<span class="cchip is-warning">Sans adresse</span>`);
     return chips.join('');
@@ -339,6 +440,7 @@ function readFormValues() {
     return {
         name: document.getElementById('formName').value.trim(),
         address: document.getElementById('formAddress').value.trim(),
+        email: document.getElementById('formEmail').value.trim().toLowerCase(),
         totalHeuresPrevues: parseFloat(document.getElementById('formHours').value) || 0,
         fixedAppointment: document.getElementById('formFixed').value,
         timeWindowStart: document.getElementById('formWindowStart').value,
@@ -346,7 +448,52 @@ function readFormValues() {
         isHideable: document.getElementById('formHideable').checked,
         keyboxCodes: Array.from(document.querySelectorAll('#formCodesList li span')).map(s => s.textContent),
         additionalInfo: document.getElementById('formInfo').value.trim(),
+        teamSize: Math.max(1, Math.min(6, parseInt(document.getElementById('formTeamSize').value, 10) || DEFAULT_TEAM_SIZE)),
+        skillNeeds: readNeeds(),
+        ficheControle: readFiche(),
     };
+}
+
+// --- Fiche de contrôle du chantier (modèle A1 / A2 / B1, zone, lignes hors prestation) ---
+let ficheModele = null;
+function readFiche() {
+    if (!ficheModele) return null;
+    return ficheConfig({ ficheControle: {
+        modele: ficheModele,
+        zone: document.getElementById('formFicheZone').value,
+        horsPrestation: [...document.querySelectorAll('#formFicheHors input:checked')].map(i => Number(i.value)),
+    } });
+}
+function renderFiche(cfg) {
+    ficheModele = cfg?.modele || null;
+    document.querySelectorAll('[data-fiche-modele]').forEach(b => b.setAttribute('aria-pressed', String((b.dataset.ficheModele || null) === ficheModele)));
+    document.getElementById('formFicheDetails').hidden = !ficheModele;
+    document.getElementById('formFicheSuggestion').textContent = '';
+    if (!ficheModele) return;
+    document.getElementById('formFicheZone').value = cfg.zone || '';
+    const hors = cfg.horsPrestation || [];
+    document.getElementById('formFicheHors').innerHTML = MODELES[ficheModele].points.map(([titre], i) =>
+        `<label><input type="checkbox" value="${i + 1}" ${hors.includes(i + 1) ? 'checked' : ''}><b>${i + 1}</b>${escapeHTML(titre)}</label>`).join('');
+}
+function suggestFiche(preset) {
+    const code = MODELE_SUGGERE[preset];
+    if (ficheModele || !code) return;
+    document.getElementById('formFicheSuggestion').textContent = `Suggestion pour « ${preset} » : ${MODELES[code].titre}. Touchez-la pour l'activer.`;
+}
+
+function readNeeds() {
+    const needs = {};
+    document.querySelectorAll('#formNeeds .wp-need.is-active').forEach(btn => {
+        const v = Number(btn.dataset.value);
+        if (v > 0) needs[btn.dataset.need] = v;
+    });
+    return needs;
+}
+
+function renderNeeds(needs = {}) {
+    const box = document.getElementById('formNeeds');
+    box.innerHTML = THEMES.map(t => needRowHTML(t, needs[t.key] || 0)).join('');
+    box.querySelectorAll('.wp-need').forEach(btn => btn.onclick = () => renderNeeds({ ...readNeeds(), [btn.dataset.need]: Number(btn.dataset.value) }));
 }
 
 function addCodeToList(text) {
@@ -367,6 +514,7 @@ function openChantierForm(chantier = null) {
     if (chantier) {
         document.getElementById('formName').value = chantier.name || '';
         document.getElementById('formAddress').value = chantier.address || '';
+        document.getElementById('formEmail').value = chantier.email || '';
         document.getElementById('formHours').value = chantier.totalHeuresPrevues || '';
         document.getElementById('formFixed').value = chantier.fixedAppointment || '';
         document.getElementById('formWindowStart').value = chantier.timeWindowStart || '';
@@ -374,7 +522,10 @@ function openChantierForm(chantier = null) {
         document.getElementById('formHideable').checked = chantier.isHideable || false;
         document.getElementById('formInfo').value = chantier.additionalInfo || '';
         (chantier.keyboxCodes || []).forEach(addCodeToList);
+        document.getElementById('formTeamSize').value = chantier.teamSize || '';
     }
+    renderNeeds(chantier?.skillNeeds || {});
+    renderFiche(ficheConfig(chantier));
 
     updateGeoStatus();
     renderConstraintBox(document.getElementById('formTimeSummary'), readFormValues());
@@ -396,7 +547,7 @@ function updateGeoStatus() {
         status.textContent = "Utilisée pour l'itinéraire et le calcul des kilomètres.";
     } else if (editingChantier && address === editingChantier.address && editingChantier.coordinates?.lat) {
         status.classList.add('is-ok');
-        status.textContent = '✓ Position GPS connue.';
+        status.textContent = '✓ Position GPS connue (recherchée à nouveau à l\'enregistrement).';
     } else {
         status.textContent = "La position GPS sera recherchée à l'enregistrement.";
     }
@@ -410,26 +561,32 @@ async function saveChantier(e) {
         document.getElementById('formName').focus();
         return;
     }
+    if (values.email && !isValidEmail(values.email)) {
+        showInfoModal("Attention", "L'adresse e-mail n'est pas valide (ex : client@gmail.com).");
+        document.getElementById('formEmail').focus();
+        return;
+    }
 
     const saveBtn = document.getElementById('saveChantierBtn');
     saveBtn.disabled = true;
     saveBtn.textContent = 'Enregistrement…';
 
     try {
-        // Position GPS : réutilisée si l'adresse n'a pas changé, sinon recherchée à nouveau
+        // Position GPS recherchée à chaque enregistrement (corrige une ancienne position mal placée) ;
+        // si la recherche échoue alors que l'adresse n'a pas changé, l'ancienne position est gardée
         let coordinates = null;
         let geoFailed = false;
         if (values.address) {
-            if (editingChantier && values.address === editingChantier.address && editingChantier.coordinates?.lat) {
-                coordinates = editingChantier.coordinates;
-            } else {
-                coordinates = await geocodeAddress(values.address);
-                geoFailed = !coordinates;
-            }
+            coordinates = await geocodeAddress(values.address);
+            const sameAddress = editingChantier && values.address === editingChantier.address;
+            if (!coordinates && sameAddress && editingChantier.coordinates?.lat) coordinates = editingChantier.coordinates;
+            geoFailed = !coordinates;
         }
 
         const data = { ...values, coordinates };
         const isEdit = !!editingChantier;
+        const oldAddress = isEdit ? (editingChantier.address || '') : '';
+        const addressChanged = isEdit && oldAddress && values.address && values.address !== oldAddress;
         if (isEdit) {
             await updateDoc(doc(db, "chantiers", editingChantier.id), data);
         } else {
@@ -438,12 +595,15 @@ async function saveChantier(e) {
         await getActiveChantiers(true);
 
         closeChantierForm();
+        await loadChantiers();
+        if (addressChanged) clearTripCaches();
         if (geoFailed) {
             showInfoModal("Chantier enregistré", "Attention : l'adresse n'a pas été trouvée sur la carte. L'itinéraire et le calcul des kilomètres ne fonctionneront pas pour ce chantier tant que l'adresse n'est pas corrigée.");
+        } else if (addressChanged) {
+            await offerTripsRecalculation(oldAddress);
         } else {
             showInfoModal("Succès", isEdit ? "Chantier mis à jour." : "Chantier ajouté.");
         }
-        await loadChantiers();
     } catch (error) {
         console.error("Erreur enregistrement:", error);
         showInfoModal("Erreur", "L'enregistrement du chantier a échoué.");
@@ -451,6 +611,197 @@ async function saveChantier(e) {
         saveBtn.disabled = false;
         saveBtn.textContent = 'Enregistrer';
     }
+}
+
+// L'adresse d'un chantier a été corrigée : on propose de recalculer les km des journées déjà enregistrées
+async function offerTripsRecalculation(oldAddress) {
+    let days = [];
+    try {
+        days = await findDaysUsingAddress(oldAddress);
+    } catch (error) {
+        console.error("Recherche des trajets à recalculer:", error);
+    }
+    if (!days.length) {
+        showInfoModal("Succès", "Chantier mis à jour. Les prochains trajets utiliseront la nouvelle adresse.");
+        return;
+    }
+    const fmt = (key) => new Date(`${key}T12:00:00`).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' });
+    const first = days[days.length - 1].dayKey, last = days[0].dayKey;
+    const period = first === last ? `le ${fmt(first)}` : `du ${fmt(first)} au ${fmt(last)}`;
+    const label = days.length === 1 ? '1 journée' : `${days.length} journées`;
+    const ok = await showConfirmationModal("Recalculer les kilomètres ?",
+        `Chantier mis à jour. ${days.length === 1 ? `Les trajets d'une journée (${period}) utilisent` : `Les trajets de ${label} (${period}) utilisent`} encore l'ancienne adresse. Recalculer leurs kilomètres avec la nouvelle adresse ?`);
+    if (!ok) return;
+
+    if (!navigator.onLine) {
+        showInfoModal("Hors ligne", "Pas de connexion : le recalcul n'a pas pu être lancé.");
+        return;
+    }
+    showToast(`Recalcul des km de ${label}…`);
+    let done = 0, failed = 0;
+    for (const { uid, dayKey } of days) {
+        if (await rebuildDayTrips(uid, dayKey)) done++; else failed++;
+    }
+    showInfoModal(failed ? "Recalcul terminé avec des erreurs" : "Kilomètres recalculés",
+        failed ? `${done} journée(s) recalculée(s), ${failed} en échec (vérifiez les adresses des autres chantiers de ces journées).`
+               : `${done === 1 ? 'La journée a été recalculée' : `Les ${done} journées ont été recalculées`} avec la nouvelle adresse.`);
+}
+
+// --- Corrections d'adresses proposées (modules/address-fixes.js) -----------------
+function renderAddressFixes() {
+    const box = document.getElementById('addressFixes');
+    if (!box) return;
+    const fixes = pendingAddressFixes(chantiersCache);
+    if (!fixes.length) { box.innerHTML = ''; return; }
+    box.innerHTML = `
+        <section class="fixes-card">
+            <div class="fixes-head">
+                <div>
+                    <h3 class="fixes-title">Corrections d'adresses proposées · ${fixes.length}</h3>
+                    <p class="fixes-text">Fautes de frappe et communes manquantes repérées dans la liste des chantiers. Décochez ce que vous ne voulez pas, puis appliquez : les kilomètres des journées concernées sont recalculés.</p>
+                </div>
+            </div>
+            <ul class="fixes-list">
+                ${fixes.map((f, i) => `
+                <li>
+                    <label class="fixes-item">
+                        <input type="checkbox" data-fix="${i}" checked>
+                        <span class="min-w-0">
+                            <b>${escapeHTML(f.name)}</b>${f.status !== 'active' ? ' <span class="cchip">Archivé</span>' : ''}
+                            <span class="fixes-from">${escapeHTML(f.address)}</span>
+                            <span class="fixes-to">→ ${escapeHTML(f.to)}</span>
+                            <span class="fixes-why">${escapeHTML(f.why)}</span>
+                        </span>
+                    </label>
+                </li>`).join('')}
+            </ul>
+            <div class="fixes-actions">
+                <p id="fixesStatus" class="fixes-text" aria-live="polite"></p>
+                <button type="button" id="applyFixesBtn" class="btn btn-primary">Appliquer les corrections cochées</button>
+            </div>
+        </section>`;
+    document.getElementById('applyFixesBtn').onclick = () => applyAddressFixes(fixes);
+}
+
+async function applyAddressFixes(fixes) {
+    const chosen = fixes.filter((f, i) => document.querySelector(`[data-fix="${i}"]`)?.checked);
+    if (!chosen.length) { showInfoModal("Rien à faire", "Aucune correction n'est cochée."); return; }
+    if (!navigator.onLine) { showInfoModal("Hors ligne", "Pas de connexion : les adresses n'ont pas été modifiées."); return; }
+    const ok = await showConfirmationModal("Appliquer les corrections ?",
+        `${chosen.length} adresse${chosen.length > 1 ? 's' : ''} de chantier ${chosen.length > 1 ? 'vont être modifiées' : 'va être modifiée'}, puis les kilomètres des journées concernées seront recalculés.`);
+    if (!ok) return;
+
+    const btn = document.getElementById('applyFixesBtn');
+    const status = document.getElementById('fixesStatus');
+    btn.disabled = true;
+    let updated = 0, failed = 0;
+    for (const f of chosen) {
+        status.textContent = `Adresses : ${updated + failed + 1} / ${chosen.length}…`;
+        try {
+            const coordinates = await geocodeAddress(f.to);
+            await updateDoc(doc(db, "chantiers", f.id), { address: f.to, coordinates: coordinates || null });
+            const c = chantiersCache.find(x => x.id === f.id);
+            if (c) Object.assign(c, { address: f.to, coordinates: coordinates || null });
+            updated++;
+        } catch (error) {
+            console.error("Correction d'adresse:", f.name, error);
+            failed++;
+        }
+    }
+    clearTripCaches();
+    await getActiveChantiers(true);
+
+    // Kilomètres : chaque journée dont un trajet utilise une des anciennes adresses
+    const days = new Map();
+    for (const f of chosen) {
+        try { (await findDaysUsingAddress(f.address)).forEach(d => days.set(`${d.uid}|${d.dayKey}`, d)); }
+        catch (error) { console.error("Recherche des trajets:", error); }
+    }
+    let rebuilt = 0, rebuildFailed = 0;
+    for (const { uid, dayKey } of days.values()) {
+        status.textContent = `Kilomètres : ${rebuilt + rebuildFailed + 1} / ${days.size} journées…`;
+        if (await rebuildDayTrips(uid, dayKey)) rebuilt++; else rebuildFailed++;
+    }
+
+    displayChantiers();
+    renderAddressFixes();
+    showInfoModal(failed || rebuildFailed ? "Corrections terminées avec des erreurs" : "Adresses corrigées",
+        `${updated} adresse${updated > 1 ? 's' : ''} corrigée${updated > 1 ? 's' : ''}${failed ? `, ${failed} en échec` : ''}. `
+        + (days.size ? `${rebuilt} journée${rebuilt > 1 ? 's' : ''} de trajets recalculée${rebuilt > 1 ? 's' : ''}${rebuildFailed ? `, ${rebuildFailed} en échec` : ''}.` : 'Aucun trajet enregistré ne les utilisait.')
+        + ' Lancez ensuite « Vérifier les adresses » pour contrôler le reste.');
+}
+
+// Seuils du contrôle des adresses
+const FAR_KM = 100;          // plus loin que ça du dépôt : adresse sûrement fausse
+const GPS_GAP_KM = 2;        // écart toléré entre la position enregistrée et la position trouvée
+const PRECISE_TYPES = ['address', 'poi'];
+
+async function checkAddresses() {
+    const modal = document.getElementById('addressCheckModal');
+    const list = document.getElementById('addressCheckList');
+    modal.classList.remove('hidden');
+    if (!navigator.onLine) {
+        list.innerHTML = '<p class="hours-empty">Pas de connexion : impossible de vérifier les adresses.</p>';
+        return;
+    }
+    const chantiers = chantiersCache.filter(c => c.status === 'active');
+    list.innerHTML = `<p id="addressCheckProgress" class="text-sm" style="color: var(--color-text-muted);">Vérification de ${chantiers.length} chantier(s)…</p>`;
+
+    let depot = null;
+    try { depot = (await geocodeDetails(DEPOT_ADDRESS))?.center || null; } catch (e) { console.error(e); }
+
+    const results = [];
+    for (const [i, c] of chantiers.entries()) {
+        const progress = document.getElementById('addressCheckProgress');
+        if (progress) progress.textContent = `Vérification… ${i + 1} / ${chantiers.length}`;
+        const r = { chantier: c, issues: [], km: null, found: '' };
+        if (!c.address) {
+            r.issues.push({ level: 'danger', text: 'Aucune adresse : pas de kilomètres possibles' });
+        } else {
+            let geo = null;
+            try { geo = await geocodeDetails(c.address); } catch (e) { console.error(e); }
+            if (!geo) {
+                r.issues.push({ level: 'danger', text: 'Adresse introuvable sur la carte' });
+            } else {
+                r.found = geo.placeName;
+                if (depot) r.km = crowDistanceKm(depot, geo.center);
+                if (r.km !== null && r.km > FAR_KM) r.issues.push({ level: 'danger', text: `À plus de ${FAR_KM} km du dépôt` });
+                if (!PRECISE_TYPES.includes(geo.placeType)) r.issues.push({ level: 'warning', text: 'Adresse imprécise : seule la commune ou la région a été trouvée' });
+                if (!geo.matched) r.issues.push({ level: 'warning', text: 'Commune ou code postal non reconnus : vérifiez « Trouvée sur la carte » et écrivez l\'adresse complète (rue, numéro, code postal, commune)' });
+                const saved = c.coordinates?.lat ? [c.coordinates.lng, c.coordinates.lat] : null;
+                if (saved && crowDistanceKm(saved, geo.center) > GPS_GAP_KM) r.issues.push({ level: 'warning', text: 'La position GPS enregistrée ne correspond pas à l\'adresse (réenregistrez le chantier)' });
+            }
+        }
+        results.push(r);
+    }
+    if (!list.isConnected) return;
+
+    const rank = (r) => r.issues.some(x => x.level === 'danger') ? 0 : r.issues.length ? 1 : 2;
+    results.sort((a, b) => rank(a) - rank(b) || (b.km ?? 0) - (a.km ?? 0));
+    const problems = results.filter(r => r.issues.length).length;
+
+    list.innerHTML = `
+        <p class="address-check-summary ${problems ? 'is-warn' : 'is-ok'}">${problems
+            ? `${problems} chantier${problems > 1 ? 's' : ''} à vérifier sur ${results.length}.`
+            : `Les ${results.length} adresses ont été trouvées, toutes à moins de ${FAR_KM} km du dépôt.`}</p>
+        ${results.map((r, i) => `
+            <div class="address-check-row${r.issues.some(x => x.level === 'danger') ? ' is-danger' : r.issues.length ? ' is-warning' : ''}">
+                <div class="min-w-0" style="flex: 1;">
+                    <p class="address-check-name">${escapeHTML(r.chantier.name)}</p>
+                    <p class="address-check-line">${r.chantier.address ? escapeHTML(r.chantier.address) : '<em>Adresse non renseignée</em>'}</p>
+                    ${r.found && r.found !== r.chantier.address ? `<p class="address-check-line">Trouvée sur la carte : ${escapeHTML(r.found)}</p>` : ''}
+                    ${r.issues.map(x => `<p class="address-check-issue is-${x.level}">${escapeHTML(x.text)}</p>`).join('')}
+                </div>
+                <div class="address-check-side">
+                    ${r.km !== null ? `<span class="address-check-km">${r.km < 10 ? r.km.toFixed(1) : Math.round(r.km)} km</span>` : ''}
+                    <button type="button" class="icon-btn" data-check-edit="${i}" title="Modifier le chantier" aria-label="Modifier ${escapeHTML(r.chantier.name)}">${icon.edit}</button>
+                </div>
+            </div>`).join('')}
+    `;
+    list.querySelectorAll('[data-check-edit]').forEach(btn => btn.onclick = () => {
+        modal.classList.add('hidden');
+        openChantierForm(results[Number(btn.dataset.checkEdit)].chantier);
+    });
 }
 
 async function exportPdf() {
@@ -469,8 +820,18 @@ async function exportPdf() {
 
 function setupEventListeners() {
     document.getElementById('openAddChantierBtn').onclick = () => openChantierForm(null);
+    document.getElementById('checkAddressesBtn').onclick = checkAddresses;
     document.getElementById('exportChantiersPdfBtn').onclick = exportPdf;
+    document.getElementById('closeAddressCheckBtn').onclick = () => document.getElementById('addressCheckModal').classList.add('hidden');
     document.getElementById('chantierForm').onsubmit = saveChantier;
+    document.querySelectorAll('[data-preset]').forEach(btn => btn.onclick = () => { renderNeeds(NEED_PRESETS[btn.dataset.preset]); suggestFiche(btn.dataset.preset); });
+    document.querySelectorAll('[data-fiche-modele]').forEach(btn => btn.onclick = () => {
+        const code = btn.dataset.ficheModele || null;
+        const garder = code && code === ficheModele;
+        if (garder) return;
+        // Changer de modèle : les lignes ne sont plus les mêmes, la zone est gardée
+        renderFiche(code ? { modele: code, zone: document.getElementById('formFicheZone').value, horsPrestation: [] } : null);
+    });
     document.getElementById('cancelChantierFormBtn').onclick = closeChantierForm;
     document.getElementById('closeDetailsBtn').onclick = () => document.getElementById('detailsModal').classList.add('hidden');
 
@@ -525,6 +886,13 @@ function showDetailsModal(chantier) {
         addr.href = getGoogleMapsUrl(chantier.address);
         addrContainer.style.display = 'block';
     } else { addrContainer.style.display = 'none'; }
+
+    const mailContainer = document.getElementById('modalChantierEmailContainer');
+    if (isValidEmail(chantier.email)) {
+        document.getElementById('modalChantierEmail').textContent = chantier.email;
+        document.getElementById('modalChantierEmailBtn').innerHTML = mailButtonHTML(chantier);
+        mailContainer.style.display = 'block';
+    } else { mailContainer.style.display = 'none'; }
 
     const keybox = document.getElementById('modalChantierKeybox');
     keybox.innerHTML = '';

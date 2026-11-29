@@ -1,5 +1,5 @@
 # Relève chaque semaine le prix moyen du diesel et de l'essence en Belgique (Bulletin pétrolier européen)
-# et met à jour data/carburant.json, lu par « Rapport trajets » pour le coût carburant (même relevé que la Pointeuse LPF).
+# et met à jour data/carburant.json, lu par « Rapport trajets » pour le coût carburant.
 name: Prix carburant
 
 on:

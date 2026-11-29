@@ -1,10 +1,11 @@
 /* =========================================================
-   Pointeuse — animation de démarrage (10 s, touchez pour passer)
+   Pointeuse — animation de démarrage (3 s, touchez pour passer)
    Fichier autonome : il suffit de l'inclure dans index.html,
    juste après <body> :  <script src="./splash.js"></script>
    ========================================================= */
 (function () {
-  const DURATION = 10000; // 10 secondes
+  const DURATION = 3000; // 3 secondes : l'animation (dessinée sur 10 s) est jouée en accéléré
+  const SPEED = 10000 / DURATION;
 
   // Une seule fois par ouverture de l'application (pas à chaque rechargement interne)
   try {
@@ -17,15 +18,15 @@
   try { catTheme = localStorage.getItem('appTheme') === 'chat'; } catch (e) { /* stockage indisponible */ }
 
   const css = `
-  #pt-splash .pt-cat{width:170px;max-width:46vw;margin:-10px 0 -18px;position:relative;z-index:1;
-    opacity:0;transform:translateY(24px);animation:ptCat 1.4s .4s cubic-bezier(.2,1.4,.4,1) forwards}
-  @keyframes ptCat{to{opacity:1;transform:none}}
   #pt-splash{position:fixed;inset:0;z-index:9999;overflow:hidden;cursor:pointer;
     background:radial-gradient(120% 90% at 50% 35%,#1e2a4a 0%,#0d1324 55%,#06080f 100%);
     color:#fff;font-family:'Inter',system-ui,sans-serif;-webkit-tap-highlight-color:transparent;
     display:flex;flex-direction:column;align-items:center;justify-content:center;
     transition:opacity .7s ease, transform .7s ease}
   #pt-splash.pt-out{opacity:0;transform:scale(1.06);pointer-events:none}
+  #pt-splash .pt-cat{width:170px;max-width:46vw;margin:-10px 0 -18px;position:relative;z-index:1;
+    opacity:0;transform:translateY(24px);animation:ptCat 1.4s .4s cubic-bezier(.2,1.4,.4,1) forwards}
+  @keyframes ptCat{to{opacity:1;transform:none}}
   #pt-splash .pt-stars i{position:absolute;width:2px;height:2px;border-radius:50%;background:#fff;opacity:0;
     animation:ptTwinkle 3s ease-in-out infinite}
   @keyframes ptTwinkle{0%,100%{opacity:0}50%{opacity:.7}}
@@ -75,7 +76,7 @@
   @keyframes ptMsg{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
 
   /* --- Bas : barre + indication --- */
-  #pt-splash .pt-bottom{position:absolute;left:24px;right:24px;bottom:calc(28px + env(safe-area-inset-bottom));
+  #pt-splash .pt-bottom{position:absolute;left:24px;right:24px;bottom:calc(28px + max(env(safe-area-inset-bottom), var(--safe-bottom, 0px)));
     text-align:center}
   #pt-splash .pt-bar{height:3px;border-radius:3px;background:rgba(255,255,255,.12);overflow:hidden}
   #pt-splash .pt-bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,#5b7cff,#33ccff);
@@ -146,7 +147,7 @@
     ? ['Le chat se réveille…', 'Il s\'étire', 'Il file vers les chantiers', 'Il compte les kilomètres', 'Retour au panier', 'Miaou, c\'est parti !']
     : ['Préparation de votre journée…', 'Départ du dépôt', 'En route vers les chantiers', 'Calcul des kilomètres', 'Retour au dépôt', "C'est parti !"];
   const msgEl = el.querySelector('.pt-msg');
-  const timers = msgs.slice(1).map((m, i) => setTimeout(() => { msgEl.innerHTML = `<b>${m}</b>`; }, 1300 + i * 1800));
+  const timers = msgs.slice(1).map((m, i) => setTimeout(() => { msgEl.innerHTML = `<b>${m}</b>`; }, (1300 + i * 1800) / SPEED));
 
   let closed = false;
   function close() {
@@ -162,6 +163,9 @@
   el.addEventListener('keydown', close);
 
   // S'affiche immédiatement, avant même que l'application ne charge
-  if (document.body) document.body.prepend(el);
-  else document.addEventListener('DOMContentLoaded', () => document.body.prepend(el));
+  // Toutes les animations CSS jouées à la même vitesse accélérée
+  const speedUp = () => { try { el.getAnimations({ subtree: true }).forEach((a) => { a.playbackRate = SPEED; }); } catch (e) { /* navigateur ancien : vitesse normale */ } };
+  const show = () => { document.body.prepend(el); speedUp(); };
+  if (document.body) show();
+  else document.addEventListener('DOMContentLoaded', show);
 })();

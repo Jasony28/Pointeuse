@@ -1,9 +1,9 @@
 // Pleins de carburant : le conducteur note chaque plein (litres, prix payé, plaque, photo de la pompe ou du ticket).
-// Collection « pleins » (règles à ajouter dans Firebase : docs/firestore-pleins.rules) — un document par plein :
+// Collection « pleins » (règles : docs/firestore.rules, 13) — un document par plein :
 //   { uid, userName, date (AAAA-MM-JJ), litres, montant (€ payés), plaque, createdAt }
 // La photo (image réduite, en data URL) est à part dans « pleinsPhotos/{même id} » : { uid, photo, createdAt },
 // pour que les listes restent légères ; elle n'est lue que quand on l'ouvre.
-// Même module que la Pointeuse LPF. userName = profil actif (un compte peut être partagé par plusieurs personnes).
+// Les fonctions sans Firebase (parseAmount, normalizePlate, validatePlein, summarize) sont testées par tests/pleins.test.mjs.
 // Plaque inconnue : le conducteur choisit « Plaque non disponible », enregistré comme NO_PLATE (« NON-DISPO »).
 
 export const PLEINS = 'pleins';
@@ -15,9 +15,15 @@ export const MONTANT_MAX = 2000;
 export const PHOTO_MAX_CHARS = 700000;
 
 // Voitures de l'équipe, proposées par défaut dans la liste du formulaire (plaque déjà au format de normalizePlate).
-// Les plaques déjà notées par le compte sont aussi proposées automatiquement.
 export const DEFAULT_PLATES = [
-    // { plaque: '1-ABC-123', label: 'Camionnette' },
+    { plaque: '2-FSZ-885', label: 'Julien (BMW)' },
+    { plaque: '2-JEG-688', label: 'Aline' },
+    { plaque: '2-JTX-792', label: 'Florian' },
+    { plaque: '1-UBE-231', label: 'Laura' },
+    { plaque: '2-HHF-723', label: 'Sandrine (Hyundai)' },
+    { plaque: '2-HTE-549', label: 'Sandrine (Clio blanche)' },
+    { plaque: '2-KEA-776', label: 'Sandrine (Renault)' },
+    { plaque: 'K-9718-BT', label: 'Sandrine (Fiat)' },
 ];
 // Valeur enregistrée quand le conducteur ne connaît pas la plaque (respecte les règles : 4 à 12 caractères).
 export const NO_PLATE = 'NON-DISPO';

@@ -1,14 +1,10 @@
 // Employé → Carburant : noter un plein (litres, prix, plaque, photo de la pompe ou du ticket) et revoir les siens.
-// Même page que la Pointeuse LPF. Un compte pouvant être partagé, chaque plein garde le profil actif (userName)
-// et « Mes pleins » ne montre que ceux du profil actif.
 // Sert aussi au « Rapport trajets » de l'admin (modules/admin-travel-report.js) pour l'affichage d'un plein et sa photo.
 import { collection, query, where, getDocs, getDoc, doc, writeBatch, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.5.0/firebase-firestore.js";
 import { db, currentUser, pageContent, showConfirmationModal, showInfoModal, showToast, getActiveProfileName, isActiveProfile } from "../app.js";
-import { PLEINS, PLEINS_PHOTOS, PLATE_MAX, PHOTO_MAX_CHARS, DEFAULT_PLATES, NO_PLATE, plateLabel, parseAmount, normalizePlate, validatePlein, summarize, byNewest, litresLabel, eurosLabel, perLitreLabel } from './pleins.js';
-
-export { escapeHTML } from './html-utils.js';
-import { escapeHTML } from './html-utils.js';
+import { escapeHTML } from './work-profile.js';
 import { compressImage, openPhoto, dayLabel } from './retours-clients.js';
+import { PLEINS, PLEINS_PHOTOS, PLATE_MAX, PHOTO_MAX_CHARS, DEFAULT_PLATES, NO_PLATE, plateLabel, parseAmount, normalizePlate, validatePlein, summarize, byNewest, litresLabel, eurosLabel, perLitreLabel } from './pleins.js';
 
 const LAST_PLATE_KEY = 'lastFuelPlate';
 const OTHER_PLATE = '__autre';

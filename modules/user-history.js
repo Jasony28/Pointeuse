@@ -1,11 +1,13 @@
 import { collection, query, where, orderBy, getDocs, deleteDoc, doc, updateDoc, addDoc, serverTimestamp, getDoc } from "https://www.gstatic.com/firebasejs/10.5.0/firebase-firestore.js";
-import { db, currentUser, pageContent, showConfirmationModal, showInfoModal, navigateTo } from "../app.js";
-import { getWeekDateRange, formatMilliseconds } from "./utils.js";
-import { getUsers } from "./data-service.js";
-import { loadPdf } from "./libs.js";
-import { escapeHTML } from "./html-utils.js";
+import { rebuildDayTrips, localDateKey, isDayOver, clearTripCaches } from "./trips.js";
+import { db, currentUser, pageContent, showConfirmationModal, showInfoModal, navigateTo, getActiveProfileName } from "../app.js";
 import { profileDirectory } from "./chat-keys.js";
+import { escapeHTML } from "./html-utils.js";
+import { getWeekDateRange, formatMilliseconds } from "./utils.js";
+import { getUsers, getAllChantiers, getColleagueNames } from "./data-service.js";
+import { loadPdf } from "./libs.js";
 import { openRetourModal, getRetoursForUser, levelPill } from "./retours-clients.js";
+import { photoChipsHTML, handlePhotoChipClick } from "./photos-chantier.js";
 
 let currentWeekOffset = 0;
 let currentCalendarDate = new Date();
@@ -22,11 +24,6 @@ let lastLoadedState = { start: null, end: null, chantier: null };
 let localStealthMode = false;
 
 let reassignModal, userSelect, reassignConfirmBtn, reassignCancelBtn;
-
-// --- RECUPERATION DU PROFIL ACTIF (comme sur la pointeuse) ---
-function getActiveProfileName() {
-    return localStorage.getItem('currentProfileName') || currentUser.displayName;
-}
 
 // --- CALCULATEUR DE JOURS FÉRIÉS BELGES ---
 function isBelgianHoliday(dateObj) {
@@ -89,27 +86,11 @@ async function logAction(pointageId, action, details = {}) {
 }
 
 export async function render(params = {}) {
-    let isViewAll = true;
-    if (params.viewAll === false || String(params.viewAll) === "false") {
-        isViewAll = false;
-    }
-
-    const isNormalUser = currentUser.role !== 'admin';
-    const activeProfileName = getActiveProfileName();
-    let displayUI = activeProfileName;
-
-    // DEFINITION CIBLE (Si Admin regarde quelqu'un VS l'utilisateur regarde sa page)
-    if (params.userId && currentUser.role === 'admin') {
-        const internalName = params.userName.replace(" (Tous les profils)", "");
-        displayUI = params.userName;
-        targetUser = { uid: params.userId, name: internalName, viewAll: isViewAll };
-    } else {
-        targetUser = { 
-            uid: currentUser.uid, 
-            name: activeProfileName, 
-            viewAll: isNormalUser ? false : true // FALSE OBLIGATOIRE POUR LES OUVRIERS
-        };
-    }
+    // Pointeuse : l'employé voit l'historique de son PROFIL actif (plusieurs profils par compte) ;
+    // l'administrateur voit tous les profils du compte choisi (le nom du profil est écrit sur chaque pointage)
+    targetUser = (params.userId && currentUser.role === 'admin')
+        ? { uid: params.userId, name: params.userName, viewAll: !(params.viewAll === false || String(params.viewAll) === 'false') }
+        : { uid: currentUser.uid, name: getActiveProfileName() || currentUser.displayName, viewAll: currentUser.role === 'admin' };
 
     try {
         const userDoc = await getDoc(doc(db, "users", targetUser.uid));
@@ -129,10 +110,10 @@ export async function render(params = {}) {
                     <h2 class="text-2xl font-bold">Historique de</h2>
                     ${currentUser.role === 'admin' ? `
                         <select id="userSwitchDropdown" class="user-switch">
-                            <option value="${targetUser.uid}">${displayUI}</option>
+                            <option value="${targetUser.uid}">${targetUser.name}</option>
                         </select>
                     ` : `
-                        <h2 class="text-2xl font-bold" style="color: var(--color-primary);">${displayUI}</h2>
+                        <h2 class="text-2xl font-bold" style="color: var(--color-primary);">${targetUser.name === 'Mon' ? (currentUser.displayName || 'moi') : targetUser.name}</h2>
                     `}
                 </div>
 
@@ -286,8 +267,7 @@ export async function render(params = {}) {
                         const selectedOption = e.target.options[e.target.selectedIndex];
                         navigateTo('user-history', {
                             userId: e.target.value,
-                            userName: selectedOption.text,
-                            viewAll: true
+                            userName: selectedOption.text
                         });
                     });
                 } catch (error) {
@@ -342,20 +322,9 @@ function setupReassignModalListeners() {
 }
 
 async function cacheModalData() {
-    const chantiersQuery = query(collection(db, "chantiers"), orderBy("name"));
-    const colleaguesQuery = query(collection(db, "colleagues"), orderBy("name"));
-    const usersQuery = query(collection(db, "users"), where("status", "==", "approved"), orderBy("displayName"));
-    const [chantiersSnapshot, colleaguesSnapshot, usersSnapshot] = await Promise.all([getDocs(chantiersQuery), getDocs(colleaguesQuery), getDocs(usersQuery)]);
-
-    chantiersCache = chantiersSnapshot.docs.map(doc => ({
-        name: doc.data().name,
-        isHideable: doc.data().isHideable || false,
-        status: doc.data().status
-    }));
-
-    const colleagueNames = colleaguesSnapshot.docs.map(doc => doc.data().name);
-    const userNames = usersSnapshot.docs.map(doc => doc.data().displayName);
-    colleaguesCache = [...new Set([...colleagueNames, ...userNames])].sort((a, b) => a.localeCompare(b));
+    const [chantiers, colleagueNames] = await Promise.all([getAllChantiers(), getColleagueNames()]);
+    chantiersCache = chantiers.map(c => ({ name: c.name, isHideable: c.isHideable || false, status: c.status }));
+    colleaguesCache = colleagueNames;
 
     // La page a pu être quittée pendant le chargement (ex. passage à « Ma tournée ») : rien à remplir
     const filterChantierSelect = document.getElementById('filterChantier');
@@ -369,7 +338,9 @@ async function getPointages(startDate, endDate, chantierFilter = null) {
         where("timestamp", ">=", startDate.toISOString()),
         where("timestamp", "<", new Date(endDate.getTime() + 86400000).toISOString())
     ];
-
+    if (chantierFilter) {
+        pointagesBaseQuery.push(where("chantier", "==", chantierFilter));
+    }
     const pointagesQuery = query(collection(db, "pointages"), ...pointagesBaseQuery, orderBy("timestamp", "asc"));
 
     const trajetsStartDate = new Date(startDate.getFullYear(), startDate.getMonth(), startDate.getDate());
@@ -381,19 +352,12 @@ async function getPointages(startDate, endDate, chantierFilter = null) {
     );
     const [pointagesSnapshot, trajetsSnapshot] = await Promise.all([getDocs(pointagesQuery), getDocs(trajetsQuery)]);
 
-let pointages = pointagesSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
-
-    // --- LE FILTRE JAVASCRIPT BLINDÉ POUR LA CASSE ---
+    let pointages = pointagesSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+    // Seulement le profil affiché (comparaison insensible à la casse)
     if (targetUser.viewAll === false) {
         const searchName = (targetUser.name || "").trim().toLowerCase();
         pointages = pointages.filter(p => (p.userName || "").trim().toLowerCase() === searchName);
     }
-
-    if (chantierFilter) {
-        pointages = pointages.filter(p => p.chantier === chantierFilter);
-    }
-    // ------------------------------------------------
-
     const trajetsMap = new Map();
     const retoursMap = new Map(); // trajet retour au dépôt, rangé sous le dernier pointage de la journée
     trajetsSnapshot.forEach(doc => {
@@ -412,6 +376,7 @@ function applyStealthSmoothing(rawPointages) {
     let validPointages = JSON.parse(JSON.stringify(rawPointages));
     validPointages = validPointages.filter(p => !hiddenChantiers.includes(p.chantier));
 
+    // --- FILTRE ANTI-DOUBLON INTELLIGENT (Tolérance 5 minutes) ---
     validPointages.sort((a, b) => new Date(a.timestamp) - new Date(b.timestamp));
     let uniquePointages = [];
 
@@ -450,6 +415,7 @@ function applyStealthSmoothing(rawPointages) {
         }
     }
     validPointages = uniquePointages;
+    // -----------------------------------------------------------
 
     const byWeek = {};
     validPointages.forEach(p => {
@@ -696,13 +662,18 @@ async function displayHistoryList(startDate, endDate, chantierFilter = null) {
                 </div>
                 <div class="text-right">
                     ${isEmptyDay ? '<span class="history-day-none">Aucun pointage</span>' : `<div class="stat-row-value">${formatMilliseconds(dayData.dailyTotalMs)}</div>`}
-                    ${dayData.dailyTotalKm > 0 ? `<div class="text-xs" style="color: var(--color-text-muted);">${dayData.dailyTotalKm.toFixed(1)} km / ${formatMinutes(dayData.dailyTotalMin)}</div>` : ''}
+                    ${(dayData.dailyTotalKm > 0 || (!isEmptyDay && currentUser.role === 'admin' && !localStealthMode)) ? `<div class="history-day-km">
+                        ${dayData.dailyTotalKm > 0 ? `<span>${dayData.dailyTotalKm.toFixed(1)} km / ${formatMinutes(dayData.dailyTotalMin)}</span>` : ''}
+                        ${(!isEmptyDay && currentUser.role === 'admin' && !localStealthMode) ? `<button type="button" class="recalc-km-btn" data-date="${dateString}" title="Recalculer les km de cette journée" aria-label="Recalculer les km de cette journée"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg><span>Recalculer</span></button>` : ''}
+                    </div>` : ''}
                 </div>
             </div>`;
 
         const entriesContainer = document.createElement('div');
         entriesContainer.className = 'space-y-3';
-        dayData.entries.forEach(d => entriesContainer.appendChild(createHistoryEntryElement(d, trajetsMap.get(d.id), retoursMap.get(d.id))));
+        const lastEntry = dayData.entries[dayData.entries.length - 1];
+        const returnPending = lastEntry && !retoursMap.has(lastEntry.id) && !isDayOver(dateString) && dateString === localDateKey(new Date());
+        dayData.entries.forEach(d => entriesContainer.appendChild(createHistoryEntryElement(d, trajetsMap.get(d.id), retoursMap.get(d.id), returnPending && d === lastEntry)));
         dayWrapper.innerHTML = dayHeaderHTML;
         dayWrapper.appendChild(entriesContainer);
         historyList.appendChild(dayWrapper);
@@ -941,7 +912,25 @@ function updatePdfButtonState(hasData) {
     }
 }
 
+// Bouton admin : refait tous les trajets de la journée (adresses relues, distances recalculées)
+async function recalculateDayKm(button) {
+    if (button.disabled) return;
+    if (!navigator.onLine) {
+        showInfoModal("Hors ligne", "Pas de connexion : impossible de recalculer les kilomètres.");
+        return;
+    }
+    button.disabled = true;
+    button.classList.add('is-loading');
+    clearTripCaches();
+    const ok = await rebuildDayTrips(targetUser.uid, button.dataset.date, { force: true });
+    if (lastLoadedState.start) await displayHistoryList(lastLoadedState.start, lastLoadedState.end, lastLoadedState.chantier);
+    if (!ok) {
+        showInfoModal("Recalcul impossible", "Les kilomètres n'ont pas pu être recalculés. Vérifiez que chaque chantier de cette journée a une adresse trouvable sur la carte (Admin → Chantiers).");
+    }
+}
+
 function handleHistoryClick(e) {
+    if (handlePhotoChipClick(e)) return;
     const retourLink = e.target.closest('.retour-link');
     if (retourLink) {
         if (currentUser.role === 'admin' && targetUser.uid !== currentUser.uid) navigateTo('admin-retours', { userId: targetUser.uid });
@@ -953,6 +942,8 @@ function handleHistoryClick(e) {
     if (target.closest('.retour-btn')) {
         const pointageData = allPointages.find(p => p.id === target.closest('.retour-btn').dataset.id);
         if (pointageData) openRetourModal(pointageData, { userName: targetUser.name, onSaved: () => displayHistoryList(lastLoadedState.start, lastLoadedState.end, lastLoadedState.chantier) });
+    } else if (target.closest('.recalc-km-btn')) {
+        recalculateDayKm(target.closest('.recalc-km-btn'));
     } else if (target.closest('.add-pointage-btn')) {
         openEntryModal({ isEditing: false, date: target.closest('.add-pointage-btn').dataset.date });
     } else if (target.closest('.edit-btn')) {
@@ -968,9 +959,9 @@ function handleHistoryClick(e) {
     }
 }
 
-function createHistoryEntryElement(d, trajetData, retourData) {
+function createHistoryEntryElement(d, trajetData, retourData, returnPending = false) {
     const wrapper = document.createElement("div");
-    wrapper.className = "p-3 border rounded-lg relative hover:shadow-md transition-shadow";
+    wrapper.className = "p-3 border rounded-lg relative";
     wrapper.style.backgroundColor = 'var(--color-background)';
     wrapper.style.borderColor = 'var(--color-border)';
 
@@ -980,6 +971,8 @@ function createHistoryEntryElement(d, trajetData, retourData) {
     }
     if (retourData) {
         trajetDisplay += `<div class="entry-trip entry-trip-return"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>Retour au dépôt · ${(retourData.distance_km || 0).toFixed(1)} km · ${formatMinutes(retourData.duree_min || 0)}</div>`;
+    } else if (returnPending) {
+        trajetDisplay += `<div class="entry-trip entry-trip-pending">Retour au dépôt : ajouté automatiquement à 23 h</div>`;
     }
 
     const startDate = new Date(d.timestamp);
@@ -999,7 +992,7 @@ function createHistoryEntryElement(d, trajetData, retourData) {
     }
     const retourClient = retoursByPointage.get(d.id);
     const retourDisplay = retourClient ? `<button type="button" class="retour-link" data-retour="${retourClient.id}">${levelPill(retourClient.level)}<span>Retour client</span></button>` : '';
-    wrapper.innerHTML = `<div class="${currentUser.role === 'admin' && !localStealthMode ? 'pr-36' : 'pr-20'}"><div class="entry-profile">${escapeHTML(d.userName || 'Inconnu')}</div><div class="font-bold">${escapeHTML(d.chantier)}</div>${retourDisplay}<div class="text-sm" style="color: var(--color-text-muted);">${timeDisplay}</div>${trajetDisplay}</div>${d.notes ? `<div class="mt-2 pt-2 border-t text-xs" style="border-color: var(--color-border); color: var(--color-text-muted);"><strong>Notes:</strong> ${escapeHTML(d.notes)}</div>` : ""}`;
+    wrapper.innerHTML = `<div class="${currentUser.role === 'admin' && !localStealthMode ? 'pr-36' : 'pr-20'}"><div class="font-bold">${d.chantier}</div>${retourDisplay}${photoChipsHTML(d)}<div class="text-sm" style="color: var(--color-text-muted);">${timeDisplay}</div>${trajetDisplay}</div>${d.notes ? `<div class="mt-2 pt-2 border-t text-xs" style="border-color: var(--color-border); color: var(--color-text-muted);"><strong>Notes:</strong> ${d.notes}</div>` : ""}`;
 
     if (currentUser.role === 'admin' && !localStealthMode) {
         const controlsWrapper = document.createElement("div");
@@ -1033,6 +1026,7 @@ async function deletePointage(pointageId) {
              await logAction(pointageId, "Suppression", { deletedData: pointageSnap.data() });
         }
         await deleteDoc(pointageRef);
+        if (pointageSnap.exists()) await rebuildDayTrips(pointageSnap.data().uid, localDateKey(pointageSnap.data().timestamp));
         resetFilters();
     }
 }
@@ -1058,7 +1052,7 @@ async function openReassignModal(pointageId) {
             userSelect.innerHTML = '<option value="">Aucun autre employé trouvé.</option>';
         } else {
             userSelect.innerHTML = others
-                .map(p => `<option value="${escapeHTML(p.uid)}" data-name="${escapeHTML(p.name)}">${escapeHTML(p.name)}</option>`)
+                .map(p => `<option value="${escapeHTML(p.uid)}" data-name="${escapeHTML(p.name)}">${escapeHTML(p.name)}${p.accountProfiles > 1 ? ` (${escapeHTML(p.account)})` : ''}</option>`)
                 .join('');
             reassignConfirmBtn.disabled = false;
         }
@@ -1083,6 +1077,7 @@ async function duplicatePointage(pointageId, newUserId, newUserName, originalPoi
         newData.createdAt = serverTimestamp();
 
         const newDocRef = await addDoc(collection(db, "pointages"), newData);
+        rebuildDayTrips(newUserId, localDateKey(newData.timestamp));
 
         await logAction(newDocRef.id, "Création par Duplication", {
             fromUser: { uid: currentUser.uid, name: currentUser.displayName },
@@ -1249,7 +1244,13 @@ async function saveEntry(e) {
     try {
         if (isEditing) {
             const pointageRef = doc(db, "pointages", entryId);
+            const before = (await getDoc(pointageRef)).data() || {};
             await updateDoc(pointageRef, dataToSave);
+            // Le pointage a pu changer de chantier, d'heure ou de jour : on recalcule les trajets concernés
+            const oldDay = before.timestamp ? localDateKey(before.timestamp) : null;
+            const newDay = localDateKey(dataToSave.timestamp);
+            await rebuildDayTrips(before.uid, newDay);
+            if (oldDay && oldDay !== newDay) await rebuildDayTrips(before.uid, oldDay);
             showInfoModal("Succès", "Le pointage a été mis à jour.");
         } else {
             const ownerUid = document.getElementById('entryOwnerUid').value;
@@ -1258,11 +1259,12 @@ async function saveEntry(e) {
             const fullData = {
                 ...dataToSave,
                 uid: ownerUid,
-                userName: ownerName,
+                userName: ownerName === "Mon" ? currentUser.displayName : ownerName,
                 createdAt: serverTimestamp(),
                 status: 'completed'
             };
             const newDocRef = await addDoc(collection(db, "pointages"), fullData);
+            await rebuildDayTrips(ownerUid, localDateKey(fullData.timestamp));
             await logAction(newDocRef.id, "Création Manuelle", { createdData: fullData });
             showInfoModal("Succès", "Le pointage a été ajouté.");
         }
@@ -1315,7 +1317,7 @@ async function generateHistoryPDF() {
     doc.setFont(undefined, 'normal');
     doc.setFontSize(10);
     doc.setTextColor(203, 213, 225);
-    doc.text("Pointeuse LPF · Les Petites Fées, service de nettoyage", margin, 60);
+    doc.text("Pointeuse · Les Petites Fées, service de nettoyage", margin, 60);
     doc.text(`Généré le ${new Date().toLocaleDateString('fr-FR')} à ${time(new Date())}`, margin, 75);
     doc.setTextColor(255);
     doc.setFont(undefined, 'bold');

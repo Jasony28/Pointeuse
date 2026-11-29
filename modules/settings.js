@@ -1,8 +1,9 @@
-import { pageContent, currentUser, showInfoModal, showToast, db, themes, applyTheme, preloadThemeFonts, showUpdatesModal, getAppMode, setAppMode, switchProfile, askPin, hasProfilePin, checkProfilePin, saveProfilePin, setupProfilePin } from "../app.js";
+import { pageContent, currentUser, showInfoModal, showToast, db, themes, applyTheme, preloadThemeFonts, showUpdatesModal, getAppMode, setAppMode, switchProfile, askPin, hasProfilePin, checkProfilePin, saveProfilePin, setupProfilePin, getActiveProfileName, isActiveProfile } from "../app.js";
 import { getAuth, signOut, sendPasswordResetEmail, updateEmail, EmailAuthProvider, reauthenticateWithCredential } from "https://www.gstatic.com/firebasejs/10.5.0/firebase-auth.js";
 import { doc, updateDoc, collection, query, where, getDocs, orderBy } from "https://www.gstatic.com/firebasejs/10.5.0/firebase-firestore.js";
 import { updatesLog } from "./updates-data.js";
 import { createPdf, pdfHeader, pdfStats, pdfTable, pdfTotal, pdfFinish, pdfText, groupRow, fileStamp, safeName, C } from "./pdf-kit.js";
+import { getPushState, getPrefs, savePrefs, enablePush, disablePush, forgetDeviceOnLogout, showTestNotification } from "./push.js";
 
 const auth = getAuth();
 
@@ -33,7 +34,7 @@ export async function render() {
 
             <!-- Profil -->
             <div class="settings-card p-6 rounded-lg shadow-sm" style="background-color: var(--color-surface); border: 1px solid var(--color-border);">
-                <h3 class="settings-section-title">Compte principal</h3>
+                <h3 class="settings-section-title">Mon Profil</h3>
                 <div class="space-y-4">
                     <div>
                         <label class="block text-sm font-medium mb-1">Nom d'affichage</label>
@@ -47,6 +48,12 @@ export async function render() {
                         <button id="saveProfileBtn" class="btn btn-primary">Enregistrer le profil</button>
                     </div>
                 </div>
+            </div>
+
+            <!-- Notifications -->
+            <div class="settings-card p-6 rounded-lg shadow-sm" style="background-color: var(--color-surface); border: 1px solid var(--color-border);">
+                <h3 class="settings-section-title">Notifications</h3>
+                <div id="pushPanel"></div>
             </div>
 
             <!-- Sécurité -->
@@ -70,6 +77,16 @@ export async function render() {
                     <button id="changeEmailBtn" class="btn btn-secondary">
                         Changer l'e-mail
                     </button>
+                </div>
+
+                <div class="border-t my-4" style="border-color: var(--color-border);"></div>
+
+                <div class="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-3">
+                    <p class="text-sm" style="color: var(--color-text-muted);">Vos données, et comment demander la suppression de votre compte.</p>
+                    <div class="flex flex-wrap gap-2">
+                        <a href="confidentialite.html" target="_blank" rel="noopener" class="btn btn-secondary">Confidentialité</a>
+                        <a href="confidentialite.html#suppression" target="_blank" rel="noopener" class="btn btn-secondary">Supprimer mon compte</a>
+                    </div>
                 </div>
             </div>
 
@@ -165,7 +182,7 @@ export async function render() {
 
 function setupEventListeners() {
     // --- PROFIL ACTIF ---
-    const activeProfileName = localStorage.getItem('currentProfileName') || currentUser.displayName;
+    const activeProfileName = getActiveProfileName();
     document.getElementById('settings-profile-name').textContent = activeProfileName;
     document.getElementById('settings-profile-avatar').textContent = (activeProfileName || '?').trim().split(/\s+/).slice(0, 2).map(part => part[0].toUpperCase()).join('');
     document.getElementById('btn-switch-profile').onclick = () => switchProfile();
@@ -177,8 +194,13 @@ function setupEventListeners() {
         if (newName && newName !== currentUser.displayName) {
             try {
                 await updateDoc(doc(db, "users", currentUser.uid), { displayName: newName });
+                // Compte sans liste de profils : son nom est son profil, le profil choisi suit le nouveau nom
+                const singleProfile = !(currentUser.profiles && currentUser.profiles.length);
                 currentUser.displayName = newName;
-                document.getElementById('currentUserDisplay').textContent = newName;
+                if (singleProfile) {
+                    localStorage.setItem('currentProfileName', newName);
+                    document.getElementById('currentUserDisplay').textContent = newName;
+                }
                 showInfoModal("Succès", "Votre profil a été mis à jour.");
             } catch (error) {
                 console.error("Erreur de mise à jour:", error);
@@ -186,6 +208,9 @@ function setupEventListeners() {
             }
         }
     };
+
+    // --- NOTIFICATIONS ---
+    renderPushPanel();
 
     // --- INSTALLATION PWA ---
     const installBtn = document.getElementById('installAppBtn');
@@ -354,16 +379,147 @@ function setupEventListeners() {
     };
 
     // --- DÉCONNEXION ---
-    document.getElementById('logoutBtnSettings').onclick = () => {
-        // Vraie déconnexion : on oublie aussi le profil choisi sur ce téléphone
-        localStorage.removeItem('currentProfileName');
-        signOut(auth);
+    document.getElementById('logoutBtnSettings').onclick = async () => {
+        await forgetDeviceOnLogout(); // les notifications de ce compte ne s'affichent plus sur ce téléphone
+        localStorage.removeItem('currentProfileName'); // vraie déconnexion : le profil choisi est oublié
+        signOut(auth).then(() => window.location.reload()); // rien du compte précédent ne reste en mémoire
     };
+}
+
+// --- CODE DU PROFIL (4 chiffres, facultatif) ---
+function renderProfilePin(profileName) {
+    const status = document.getElementById('profile-pin-status');
+    const actions = document.getElementById('profile-pin-actions');
+    if (!status || !actions) return;
+    const locked = hasProfilePin(profileName);
+    status.textContent = locked
+        ? 'Activé : il sera demandé pour passer sur ce profil.'
+        : "Aucun code : n'importe qui peut passer sur ce profil.";
+    actions.innerHTML = locked
+        ? `<button type="button" id="change-pin-btn" class="btn btn-secondary">Modifier le code</button>
+           <button type="button" id="remove-pin-btn" class="btn btn-secondary">Retirer le code</button>`
+        : `<button type="button" id="add-pin-btn" class="btn btn-secondary">Ajouter un code</button>`;
+
+    const verifyCurrent = () => askPin({
+        title: 'Code actuel',
+        subtitle: `Entrez le code actuel de ${profileName}.`,
+        check: async (pin) => checkProfilePin(profileName, pin),
+    });
+    const chooseNew = async () => {
+        await setupProfilePin(profileName);
+        renderProfilePin(profileName);
+    };
+
+    document.getElementById('add-pin-btn')?.addEventListener('click', chooseNew);
+    document.getElementById('change-pin-btn')?.addEventListener('click', async () => {
+        if (await verifyCurrent() !== null) chooseNew();
+    });
+    document.getElementById('remove-pin-btn')?.addEventListener('click', async () => {
+        if (await verifyCurrent() === null) return;
+        try {
+            await saveProfilePin(profileName, null);
+            showToast('Code du profil retiré.', 'success');
+        } catch (error) {
+            console.error("Erreur de suppression du code :", error);
+            showInfoModal("Erreur", "Impossible de retirer le code. Vérifiez votre connexion.");
+        }
+        renderProfilePin(profileName);
+    });
+}
+
+// Carte « Notifications » : bouton d'activation selon l'appareil, cases par type, notification de test
+function renderPushPanel() {
+    const panel = document.getElementById('pushPanel');
+    if (!panel) return;
+    const state = getPushState();
+    const prefs = getPrefs();
+    const isAdminUser = currentUser.role === 'admin';
+    const types = [
+        { key: 'messages', label: 'Nouveaux messages', hint: 'Sauf discussions en sourdine, ou si on vous @mentionne' },
+        { key: 'planning', label: 'Planning', hint: 'Planning publié, chantier ajouté, retiré ou déplacé' },
+        { key: 'conges', label: 'Congés', hint: isAdminUser ? 'Nouvelle demande d\'un employé, réponse à vos demandes' : 'Demande acceptée ou refusée' },
+        { key: 'rappels', label: 'Rappels de pointage', hint: '« As-tu oublié de pointer ? » si un pointage dépasse de 30 min le temps prévu' },
+    ];
+
+    const messages = {
+        native: "Les notifications ne sont pas encore disponibles dans l'appli Android. Pour les recevoir, utilisez le site installé depuis Chrome.",
+        'ios-install': "Sur iPhone, les notifications marchent seulement si l'appli est sur l'écran d'accueil (iOS 16.4 ou plus récent).",
+        unsupported: "Ce navigateur ne permet pas les notifications. Essayez avec Chrome, ou installez l'application.",
+        denied: "Les notifications sont bloquées pour ce site. Autorisez-les dans les réglages du navigateur (icône 🔒 à côté de l'adresse), puis revenez ici.",
+        default: "Recevez une alerte sur ce téléphone, même quand l'appli est fermée.",
+        granted: "Recevez une alerte sur ce téléphone, même quand l'appli est fermée.",
+        enabled: "Activées sur cet appareil.",
+    };
+
+    const canEnable = state === 'default' || state === 'granted';
+    panel.innerHTML = `
+        <p class="text-sm mb-4 ${state === 'enabled' ? 'push-status-on' : ''}" style="${state === 'enabled' ? '' : 'color: var(--color-text-muted);'}">${messages[state]}</p>
+        ${state === 'ios-install' ? `<button id="pushIosHelpBtn" class="btn btn-primary btn-block">Ajouter à l'écran d'accueil</button>` : ''}
+        ${canEnable ? `<button id="pushEnableBtn" class="btn btn-primary btn-lg btn-block">Activer les notifications</button>` : ''}
+        ${state === 'enabled' ? `
+            <div class="push-prefs">
+                ${types.map(t => `
+                    <label class="push-pref">
+                        <input type="checkbox" data-pref="${t.key}" ${prefs[t.key] ? 'checked' : ''}>
+                        <span><strong>${t.label}</strong><br>${t.hint}</span>
+                    </label>
+                `).join('')}
+            </div>
+            <div class="flex flex-col sm:flex-row gap-2 mt-4">
+                <button id="pushTestBtn" class="btn btn-secondary flex-1">Envoyer une notification de test</button>
+                <button id="pushDisableBtn" class="btn btn-secondary flex-1">Désactiver sur cet appareil</button>
+            </div>
+        ` : ''}
+    `;
+
+    document.getElementById('pushIosHelpBtn')?.addEventListener('click', showIOSInstallSheet);
+
+    document.getElementById('pushEnableBtn')?.addEventListener('click', async (e) => {
+        const btn = e.currentTarget;
+        btn.disabled = true;
+        btn.textContent = 'Activation…';
+        try {
+            const newState = await enablePush();
+            if (newState === 'enabled') showToast("Notifications activées sur cet appareil.", 'success');
+            else if (newState === 'denied') showToast("Notifications refusées. Vous pourrez les autoriser dans les réglages du navigateur.", 'info');
+        } catch (error) {
+            console.error("Activation des notifications :", error);
+            showInfoModal("Erreur", "Impossible d'activer les notifications sur cet appareil. Vérifiez votre connexion et réessayez.");
+        }
+        renderPushPanel();
+    });
+
+    document.getElementById('pushDisableBtn')?.addEventListener('click', async (e) => {
+        e.currentTarget.disabled = true;
+        await disablePush();
+        showToast("Notifications désactivées sur cet appareil.", 'info');
+        renderPushPanel();
+    });
+
+    document.getElementById('pushTestBtn')?.addEventListener('click', async () => {
+        try {
+            await showTestNotification();
+        } catch (error) {
+            console.error("Notification de test :", error);
+            showInfoModal("Erreur", "La notification de test n'a pas pu s'afficher.");
+        }
+    });
+
+    panel.querySelectorAll('[data-pref]').forEach(box => box.addEventListener('change', async () => {
+        const next = { ...getPrefs(), [box.dataset.pref]: box.checked };
+        try {
+            await savePrefs(next);
+        } catch (error) {
+            console.error("Préférences de notification :", error);
+            box.checked = !box.checked;
+            showToast("Préférence non enregistrée.", 'error');
+        }
+    }));
 }
 
 // iPhone / iPad : Apple ne permet pas aux sites de lancer l'installation.
 // On affiche une feuille visuelle qui montre exactement où appuyer dans Safari.
-function showIOSInstallSheet() {
+export function showIOSInstallSheet() {
     document.getElementById('iosInstallSheet')?.remove();
     const shareIcon = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M8 7l4-4 4 4"/><path d="M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/></svg>`;
     const addIcon = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="M12 8v8M8 12h8"/></svg>`;
@@ -451,47 +607,6 @@ function updateThemeSelectionUI(selectedKey) {
     if (hint) hint.hidden = !locked;
 }
 
-// --- CODE DU PROFIL (4 chiffres, facultatif) ---
-function renderProfilePin(profileName) {
-    const status = document.getElementById('profile-pin-status');
-    const actions = document.getElementById('profile-pin-actions');
-    if (!status || !actions) return;
-    const locked = hasProfilePin(profileName);
-    status.textContent = locked
-        ? 'Activé : il sera demandé pour passer sur ce profil.'
-        : "Aucun code : n'importe qui peut passer sur ce profil.";
-    actions.innerHTML = locked
-        ? `<button type="button" id="change-pin-btn" class="btn btn-secondary">Modifier le code</button>
-           <button type="button" id="remove-pin-btn" class="btn btn-secondary">Retirer le code</button>`
-        : `<button type="button" id="add-pin-btn" class="btn btn-secondary">Ajouter un code</button>`;
-
-    const verifyCurrent = () => askPin({
-        title: 'Code actuel',
-        subtitle: `Entrez le code actuel de ${profileName}.`,
-        check: async (pin) => checkProfilePin(profileName, pin),
-    });
-    const chooseNew = async () => {
-        await setupProfilePin(profileName);
-        renderProfilePin(profileName);
-    };
-
-    document.getElementById('add-pin-btn')?.addEventListener('click', chooseNew);
-    document.getElementById('change-pin-btn')?.addEventListener('click', async () => {
-        if (await verifyCurrent() !== null) chooseNew();
-    });
-    document.getElementById('remove-pin-btn')?.addEventListener('click', async () => {
-        if (await verifyCurrent() === null) return;
-        try {
-            await saveProfilePin(profileName, null);
-            showToast('Code du profil retiré.', 'success');
-        } catch (error) {
-            console.error("Erreur de suppression du code :", error);
-            showInfoModal("Erreur", "Impossible de retirer le code. Vérifiez votre connexion.");
-        }
-        renderProfilePin(profileName);
-    });
-}
-
 /**
  * Formate des millisecondes en "Xh YYm"
  */
@@ -504,13 +619,13 @@ function formatMsToHHm(ms) {
 }
 
 /**
- * Récupère tous les pointages, les groupe par jour et calcule les totaux (heures + km).
+ * Récupère tous les pointages et les groupe par jour (formaté).
  */
 async function fetchAndGroupPointages() {
     const q = query(
         collection(db, "pointages"),
         where("uid", "==", currentUser.uid),
-        orderBy("timestamp", "asc")
+        orderBy("timestamp", "asc") 
     );
     const querySnapshot = await getDocs(q);
 
@@ -524,109 +639,91 @@ async function fetchAndGroupPointages() {
     
     const groupedData = new Map();
     let totalExportMs = 0;
-    let totalExportKm = 0;
-
-    // --- NOUVEAU : Filtre Javascript pour l'export ---
-    const activeProfileName = localStorage.getItem('currentProfileName') || currentUser.displayName;
-    const isAdmin = currentUser.role === 'admin';
 
     querySnapshot.forEach(doc => {
         const data = doc.data();
-        
-        // Si c'est un employé normal, on ignore les pointages des autres profils
-        if (!isAdmin && data.userName !== activeProfileName) {
-            return;
-        }
-
+        if (!isActiveProfile(data.userName)) return; // export du profil actif seulement
         if (!data.endTime) return;
 
         const start = new Date(data.timestamp);
         const end = new Date(data.endTime);
         const pauseMs = data.pauseDurationMs || 0;
         const durationMs = (end - start) - pauseMs;
-        const km = parseFloat(data.distanceKm) || 0; // On récupère les KM
-
         if (durationMs <= 0) return;
 
-        const dateKey = start.toISOString().split('T')[0];
+        const dateKey = start.toISOString().split('T')[0]; 
         
         if (!groupedData.has(dateKey)) {
             groupedData.set(dateKey, {
                 dateDisplay: start.toLocaleDateString('fr-FR', dateFormat),
                 entries: [],
-                totalDayMs: 0,
-                totalDayKm: 0
+                totalDayMs: 0
             });
         }
 
         const dayData = groupedData.get(dateKey);
+        
         dayData.totalDayMs += durationMs; 
-        dayData.totalDayKm += km;
         totalExportMs += durationMs; 
-        totalExportKm += km;
 
         dayData.entries.push({
             chantier: data.chantier || '',
             startTime: start.toLocaleTimeString('fr-FR', timeFormat),
             endTime: end.toLocaleTimeString('fr-FR', timeFormat),
             duration: formatMsToHHm(durationMs), 
-            km: km > 0 ? `${km} km` : '-', 
+            colleagues: (data.colleagues || []).join(', '),
             notes: (data.notes || '').replace(/\n/g, ' ') 
         });
     });
     
-    // Si l'utilisateur n'a rien après filtrage
     if (groupedData.size === 0) {
-         showInfoModal("Info", "Vous n'avez aucun pointage à exporter sur ce profil.");
-         return null;
+         showInfoModal("Info", "Aucun pointage complet à exporter.");
+        return null;
     }
 
-    return { groupedData, totalExportMs, totalExportKm };
+    return { groupedData, totalExportMs };
 }
 
 /**
- * Exporte l'historique complet en PDF avec correction des superpositions et support KM.
+ * Exporte l'historique complet de l'utilisateur en PDF.
  */
 async function exportUserHistoryToPDF() {
     const exportData = await fetchAndGroupPointages();
-    if (!exportData) return; 
+    if (!exportData) return;
 
-    const { groupedData, totalExportMs, totalExportKm } = exportData;
-    // On récupère le bon nom (Profil ou Admin)
-    const name = localStorage.getItem('currentProfileName') || currentUser.displayName || '';
+    const { groupedData, totalExportMs } = exportData;
     const days = [...groupedData.values()];
     const entries = days.reduce((n, d) => n + d.entries.length, 0);
     const keys = [...groupedData.keys()];
     const fmtKey = (key) => new Date(`${key}T12:00:00`).toLocaleDateString('fr-FR');
-    const km = (v) => `${(v || 0).toFixed(2).replace('.', ',')} km`;
+    const name = getActiveProfileName() || currentUser.displayName || '';
 
-    let doc;
-    try { doc = await createPdf('portrait'); } catch (error) { showInfoModal("Erreur", "La librairie PDF n'a pas pu être chargée."); return; }
+    const doc = await createPdf('portrait');
     let y = pdfHeader(doc, { title: 'Mon historique de pointages', right: [name, `Du ${fmtKey(keys[0])} au ${fmtKey(keys[keys.length - 1])}`] });
     y = pdfStats(doc, y, [
         ['Total des heures', formatMsToHHm(totalExportMs)],
         ['Jours travaillés', String(days.length)],
         ['Pointages', String(entries)],
-        ['Distance totale', km(totalExportKm), C.DARK],
+        ['Moyenne par jour', formatMsToHHm(days.length ? totalExportMs / days.length : 0)],
     ]);
 
     const body = [];
     days.forEach(day => {
         const label = day.dateDisplay.charAt(0).toUpperCase() + day.dateDisplay.slice(1);
-        body.push(groupRow(label, day.totalDayKm > 0 ? `${formatMsToHHm(day.totalDayMs)} · ${km(day.totalDayKm)}` : formatMsToHHm(day.totalDayMs), 4));
+        body.push(groupRow(label, formatMsToHHm(day.totalDayMs), 4));
         day.entries.forEach(e => body.push([
             `${e.startTime} - ${e.endTime}`,
             pdfText(e.notes ? `${e.chantier}\n${e.notes}` : e.chantier),
-            e.km,
+            pdfText(e.colleagues) || '-',
             { content: e.duration, styles: { halign: 'right', fontStyle: 'bold' } },
         ]));
     });
     y = pdfTable(doc, {
         startY: y + 1,
-        head: [['Horaires', 'Chantier', 'Km', 'Durée']],
+        head: [['Horaires', 'Chantier', 'Collègues', 'Durée']],
         body,
-        columnStyles: { 0: { cellWidth: 26 }, 1: { cellWidth: 'auto' }, 2: { cellWidth: 24, halign: 'right', textColor: C.MUTED }, 3: { cellWidth: 22, halign: 'right' } },
+        columnStyles: { 0: { cellWidth: 26 }, 1: { cellWidth: 'auto' }, 2: { cellWidth: 50, textColor: C.MUTED }, 3: { cellWidth: 22, halign: 'right' } },
     });
-    pdfTotal(doc, y + 8, `Total des heures exportées · ${km(totalExportKm)}`, formatMsToHHm(totalExportMs));
+    pdfTotal(doc, y + 8, 'Total des heures exportées', formatMsToHHm(totalExportMs));
     pdfFinish(doc, `${name} · Historique de pointages`, `Historique_Pointages_${safeName(name)}_${fileStamp()}.pdf`);
 }

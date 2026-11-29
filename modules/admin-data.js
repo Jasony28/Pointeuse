@@ -189,7 +189,7 @@ async function loadDataForPeriod(period) {
 
         currentStats = stats;
         updateKPIs(stats);
-        await updateCharts(stats);
+        updateCharts(stats);
         displayProfitabilityList(stats);
     } catch (error) {
         console.error("Erreur de chargement des données de la période:", error);

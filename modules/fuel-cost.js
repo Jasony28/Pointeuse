@@ -2,11 +2,11 @@
 //
 // - Chaque employé a ses propres trajets en base, comme s'il conduisait. Pour le carburant, on compte par
 //   voiture : les trajets du même jour, avec le même départ et la même arrivée, sont faits ensemble (1 voiture).
-// - Le carburant d'une voiture est mis sur un compte de ce groupe marqué conducteur (users.isDriver), sinon sur
-//   le premier compte du groupe par ordre alphabétique (la Pointeuse n'a pas de fiche « conducteur » obligatoire).
+// - Le carburant d'une voiture est mis sur une personne de ce groupe qui a le permis (users.isDriver) ; s'il y
+//   en a plusieurs, la première par ordre alphabétique. Personne avec le permis : « Sans conducteur connu ».
 // - Prix : moyenne approximative diesel + essence de la semaine du trajet (Belgique, à la pompe), relevée
 //   chaque semaine dans data/carburant.json par le workflow « Prix carburant ».
-// Même calcul que la Pointeuse LPF. Fichier sans Firebase.
+// Fichier sans Firebase : testé par tests/fuel-cost.test.mjs.
 
 export const CONSO_L_100KM = 7;           // consommation moyenne approximative d'une voiture / camionnette
 export const FALLBACK_PRICE = 2.0;        // €/L si aucun prix n'a pu être lu
@@ -63,10 +63,8 @@ export function computeFuelCost(trips, users, prices, conso = CONSO_L_100KM) {
     const weeks = new Map();
     let estimated = false;
     const cars = [...groups.values()].map(g => {
-        const members = [...g.uids].map(id => people.get(id)).filter(Boolean)
+        const drivers = [...g.uids].map(id => people.get(id)).filter(u => u && u.isDriver === true)
             .sort((a, b) => String(a.name).localeCompare(String(b.name), 'fr'));
-        const marked = members.filter(u => u.isDriver === true);
-        const drivers = marked.length ? marked : members;
         const driver = drivers[0]?.uid || NO_DRIVER;
         const { price, week, estimated: est } = priceForDay(prices, g.dayKey);
         if (est) estimated = true;

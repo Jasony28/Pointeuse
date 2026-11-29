@@ -15,7 +15,7 @@ export const C = {
     OK: [21, 128, 61],
 };
 export const MARGIN = 14;
-const BRAND = "Pointeuse";
+const BRAND = "Pointeuse · Les Petites Fées, service de nettoyage";
 
 // La police standard du PDF ne connaît pas tous les signes (émojis, flèches…) : remplacés ou retirés.
 export const pdfText = (value) => String(value ?? '')

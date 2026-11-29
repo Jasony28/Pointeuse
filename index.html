@@ -2,7 +2,7 @@
 <html lang="fr">
 <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content" />
     <title>Pointeuse</title>
     <meta name="description" content="Pointage, planification et suivi des chantiers — Les Petites Fées.">
     <link rel="manifest" href="./manifest.json">
@@ -19,36 +19,29 @@
         window.deferredPrompt = null;
         window.addEventListener('beforeinstallprompt', function (e) { e.preventDefault(); window.deferredPrompt = e; });
     </script>
-    <script src="https://cdn.tailwindcss.com"></script>
     <script>
-        // Thème Tailwind aligné sur le design system (styles/app.css)
-        tailwind.config = {
-            darkMode: 'class',
-            theme: {
-                extend: {
-                    fontFamily: {
-                        sans: ['var(--font-sans)'],
-                        mono: ['"JetBrains Mono"', 'ui-monospace', 'monospace'],
-                    },
-                    colors: {
-                        gray: {
-                            50: '#f8fafc', 100: '#f1f5f9', 200: '#e2e8f0', 300: '#cbd5e1', 400: '#94a3b8',
-                            500: '#64748b', 600: '#475569', 700: '#334155', 800: '#1e293b', 900: '#0f172a',
-                        },
-                        yellow: {
-                            50: '#fffbeb', 100: '#fef3c7', 200: '#fde68a', 300: '#fcd34d', 400: '#fbbf24',
-                            500: '#f59e0b', 600: '#d97706', 700: '#b45309', 800: '#92400e', 900: '#78350f',
-                        },
-                        primary: 'var(--color-primary)',
-                    },
-                    // Arrondis pilotés par le thème (--radius-scale, voir styles/app.css)
-                    borderRadius: { DEFAULT: 'calc(6px * var(--radius-scale))', md: 'calc(7px * var(--radius-scale))', lg: 'calc(10px * var(--radius-scale))', xl: 'calc(14px * var(--radius-scale))', '2xl': 'calc(18px * var(--radius-scale))' },
-                    zIndex: { 60: '60' },
-                },
-            },
-        };
+        // Appli Android déjà installée : sur Android 15+ elle s'affiche sous la barre d'état et sous
+        // les boutons Android (la vue web prend tout l'écran). On réserve alors leur place nous-mêmes.
+        (function () {
+            function fit() {
+                try {
+                    var C = window.Capacitor;
+                    if (!C || !C.getPlatform || C.getPlatform() !== 'android') return;
+                    var root = document.documentElement;
+                    var tall = Math.max(screen.width, screen.height), short = Math.min(screen.width, screen.height);
+                    var full = window.innerHeight >= (window.innerWidth < window.innerHeight ? tall : short) - 8;
+                    root.style.setProperty('--safe-top', full ? '32px' : '0px');
+                    root.style.setProperty('--safe-bottom', full ? '48px' : '0px');
+                } catch (e) { /* rien : affichage normal */ }
+            }
+            fit();
+            document.addEventListener('DOMContentLoaded', fit);
+            window.addEventListener('resize', fit);
+        })();
     </script>
     <link rel="stylesheet" href="./styles/app.css">
+    <!-- Tailwind précompilé (tailwind.config.js → npm run css) : après app.css, comme l'ancien script en ligne -->
+    <link rel="stylesheet" href="./styles/tailwind.css">
 </head>
 <body>
     <script src="./splash.js"></script>
@@ -75,6 +68,7 @@
                     <ul class="auth-features">
                         <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>Pointage en temps réel, pauses incluses</li>
                         <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>Planning hebdomadaire par chantier</li>
+                        <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>Rapports d'heures et de trajets</li>
                         <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>Plusieurs profils sur un même compte</li>
                     </ul>
                 </div>
@@ -256,7 +250,7 @@
         </div>
     </div>
 
-    <!-- PDF et graphiques : chargés à la demande (loadLibrary dans modules/utils.js) -->
+    <!-- PDF et graphiques : chargés à la demande (modules/libs.js) ; workbox-window : importé par app.js -->
     <script type="module" src="./app.js"></script>
 </body>
 </html>

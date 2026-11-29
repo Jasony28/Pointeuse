@@ -1,10 +1,10 @@
 importScripts('https://storage.googleapis.com/workbox-cdn/releases/6.5.4/workbox-sw.js');
 
 const { precaching, routing, strategies, core } = workbox;
-core.setCacheNameDetails({ prefix: 'pointeuse-cache' });
+core.setCacheNameDetails({ prefix: 'pointeuse-ldpr-cache' });
 
 // Version synchronisée avec app.js
-const APP_VERSION = 'v2.5.4'; // <--- À changer à chaque nouvelle version (avec app.js)
+const APP_VERSION = 'v4.18.0'; // <--- CHANGEMENT ICI
 
 precaching.precacheAndRoute([
     { url: './', revision: APP_VERSION },
@@ -12,8 +12,67 @@ precaching.precacheAndRoute([
     { url: 'app.js', revision: APP_VERSION },
     { url: 'splash.js', revision: APP_VERSION },
     { url: 'styles/app.css', revision: APP_VERSION },
+    { url: 'styles/tailwind.css', revision: APP_VERSION },
     { url: 'manifest.json', revision: APP_VERSION },
+    
+    // Modules principaux
+    { url: 'modules/utils.js', revision: APP_VERSION },
+    { url: 'modules/html-utils.js', revision: APP_VERSION },
+    { url: 'modules/chat-keys.js', revision: APP_VERSION },
+    { url: 'modules/data-service.js', revision: APP_VERSION },
+    { url: 'modules/fast-data.js', revision: APP_VERSION },
+    { url: 'modules/libs.js', revision: APP_VERSION },
+    { url: 'modules/pdf-kit.js', revision: APP_VERSION },
+    { url: 'modules/updates-data.js', revision: APP_VERSION },
+    { url: 'modules/native-files.js', revision: APP_VERSION },
+    { url: 'modules/settings.js', revision: APP_VERSION },
+    { url: 'modules/push.js', revision: APP_VERSION },
+    { url: 'modules/chantiers.js', revision: APP_VERSION },
+    { url: 'modules/work-profile.js', revision: APP_VERSION },
 
+    // Modules Utilisateur
+    { url: 'modules/user-dashboard.js', revision: APP_VERSION },
+    { url: 'modules/trips.js', revision: APP_VERSION },
+    { url: 'modules/address-fixes.js', revision: APP_VERSION },
+    { url: 'modules/chantiers-pdf.js', revision: APP_VERSION },
+    { url: 'modules/chantier-picker.js', revision: APP_VERSION },
+    { url: 'modules/mail.js', revision: APP_VERSION },
+    { url: 'modules/user-history.js', revision: APP_VERSION },
+    { url: 'modules/user-leave.js', revision: APP_VERSION },
+    { url: 'modules/user-stats.js', revision: APP_VERSION },
+    { url: 'modules/user-chat.js', revision: APP_VERSION }, // <--- AJOUT IMPORTANT DU FICHIER CHAT
+    { url: 'modules/user-route.js', revision: APP_VERSION },
+    { url: 'modules/route-planner.js', revision: APP_VERSION },
+    { url: 'modules/retours-clients.js', revision: APP_VERSION },
+    { url: 'modules/user-retours.js', revision: APP_VERSION },
+    { url: 'modules/photos-chantier.js', revision: APP_VERSION },
+    { url: 'modules/pleins.js', revision: APP_VERSION },
+    { url: 'modules/user-fuel.js', revision: APP_VERSION },
+    { url: 'modules/fiches-controle.js', revision: APP_VERSION },
+    { url: 'modules/fiches-store.js', revision: APP_VERSION },
+    { url: 'modules/user-fiche.js', revision: APP_VERSION },
+
+    // Modules Admin
+    { url: 'modules/admin-chantiers.js', revision: APP_VERSION },
+    { url: 'modules/auto-planner.js', revision: APP_VERSION },
+    { url: 'modules/auto-planner-worker.js', revision: APP_VERSION },
+    { url: 'modules/admin-chantier-details.js', revision: APP_VERSION },
+    { url: 'modules/admin-contracts.js', revision: APP_VERSION },
+    { url: 'modules/admin-dashboard.js', revision: APP_VERSION },
+    { url: 'modules/admin-hours-report.js', revision: APP_VERSION },
+    { url: 'modules/admin-invoicing.js', revision: APP_VERSION },
+    { url: 'modules/admin-leave.js', revision: APP_VERSION },
+    { url: 'modules/admin-planning.js', revision: APP_VERSION },
+    { url: 'modules/admin-team.js', revision: APP_VERSION },
+    { url: 'modules/admin-travel-report.js', revision: APP_VERSION },
+    { url: 'modules/admin-live-view.js', revision: APP_VERSION },
+    { url: 'modules/admin-retours.js', revision: APP_VERSION },
+    { url: 'modules/admin-fiches.js', revision: APP_VERSION },
+    
+    // Ressources statiques
+    { url: 'icons/pointeuse-192.png', revision: APP_VERSION },
+    { url: 'icons/pointeuse-180.png', revision: APP_VERSION },
+    { url: 'icons/pointeuse-512.png', revision: APP_VERSION },
     // Thème « Chat »
     { url: 'themes/chat/chat-assis-jour.svg', revision: APP_VERSION },
     { url: 'themes/chat/chat-assis-nuit.svg', revision: APP_VERSION },
@@ -27,6 +86,7 @@ precaching.precacheAndRoute([
     { url: 'themes/chat/patte.svg', revision: APP_VERSION },
     { url: 'themes/chat/pelote-jour.svg', revision: APP_VERSION },
     { url: 'themes/chat/pelote-nuit.svg', revision: APP_VERSION },
+    // Thème « Esprit de Noël »
     { url: 'themes/noel/traineau.svg', revision: APP_VERSION },
     { url: 'themes/noel/lutin-cadeau.svg', revision: APP_VERSION },
     { url: 'themes/noel/lutin-sucre-orge.svg', revision: APP_VERSION },
@@ -44,53 +104,6 @@ precaching.precacheAndRoute([
     { url: 'themes/motocross/drapeau.svg', revision: APP_VERSION },
     { url: 'themes/motocross/boue.svg', revision: APP_VERSION },
     { url: 'themes/motocross/traces.svg', revision: APP_VERSION },
-
-    // Modules principaux
-    { url: 'modules/utils.js', revision: APP_VERSION },
-    { url: 'modules/data-service.js', revision: APP_VERSION },
-    { url: 'modules/updates-data.js', revision: APP_VERSION },
-    { url: 'modules/settings.js', revision: APP_VERSION },
-    { url: 'modules/chantiers.js', revision: APP_VERSION },
-    { url: 'modules/libs.js', revision: APP_VERSION },
-    { url: 'modules/pdf-kit.js', revision: APP_VERSION },
-    { url: 'modules/native-files.js', revision: APP_VERSION },
-    { url: 'modules/html-utils.js', revision: APP_VERSION },
-    { url: 'modules/retours-clients.js', revision: APP_VERSION },
-    { url: 'modules/chantiers-pdf.js', revision: APP_VERSION },
-
-    // Modules Utilisateur
-    { url: 'modules/user-dashboard.js', revision: APP_VERSION },
-    { url: 'modules/user-history.js', revision: APP_VERSION },
-    { url: 'modules/user-leave.js', revision: APP_VERSION },
-    { url: 'modules/user-stats.js', revision: APP_VERSION },
-    { url: 'modules/user-chat.js', revision: APP_VERSION },
-    { url: 'modules/diagnostic.js', revision: APP_VERSION },
-    { url: 'modules/chat-keys.js', revision: APP_VERSION },
-    { url: 'modules/user-retours.js', revision: APP_VERSION },
-    { url: 'modules/user-fuel.js', revision: APP_VERSION },
-    { url: 'modules/pleins.js', revision: APP_VERSION },
-    { url: 'modules/fuel-cost.js', revision: APP_VERSION },
-
-    // Modules Admin
-    { url: 'modules/admin-chantiers.js', revision: APP_VERSION },
-    { url: 'modules/admin-chantier-details.js', revision: APP_VERSION },
-    { url: 'modules/admin-contracts.js', revision: APP_VERSION },
-    { url: 'modules/admin-dashboard.js', revision: APP_VERSION },
-    { url: 'modules/admin-hours-report.js', revision: APP_VERSION },
-    { url: 'modules/admin-invoicing.js', revision: APP_VERSION },
-    { url: 'modules/admin-leave.js', revision: APP_VERSION },
-    { url: 'modules/admin-planning.js', revision: APP_VERSION },
-    { url: 'modules/admin-team.js', revision: APP_VERSION },
-    { url: 'modules/admin-travel-report.js', revision: APP_VERSION },
-    { url: 'modules/admin-live-view.js', revision: APP_VERSION },
-    { url: 'modules/admin-site-requests.js', revision: APP_VERSION },
-    { url: 'modules/admin-errors.js', revision: APP_VERSION },
-    { url: 'modules/admin-retours.js', revision: APP_VERSION },
-
-    // Ressources statiques
-    { url: 'icons/pointeuse-192.png', revision: APP_VERSION },
-    { url: 'icons/pointeuse-180.png', revision: APP_VERSION },
-    { url: 'icons/pointeuse-512.png', revision: APP_VERSION },
 ]);
 
 // Stratégie pour les pages HTML
@@ -120,12 +133,64 @@ routing.registerRoute(
     new strategies.StaleWhileRevalidate({ cacheName: 'app-files' })
 );
 
+// Discussion ouverte à l'écran (envoyée par la messagerie) : pas de notification pour elle
+let activeChatId = null;
+
 // Nouvelle version : activée dès qu'elle est téléchargée, sans rien demander. Les téléphones qui ont encore
 // l'ancien bandeau « Mettre à jour / Plus tard » ne le voient pas : il n'a pas le temps de s'afficher.
 self.addEventListener('install', () => self.skipWaiting());
 
 self.addEventListener('message', (event) => {
     if (event.data && event.data.type === 'SKIP_WAITING') self.skipWaiting();
+    if (event.data && event.data.type === 'ACTIVE_CHAT') activeChatId = event.data.chatId || null;
+});
+
+// --- NOTIFICATIONS (Firebase Cloud Messaging) ---
+// Le serveur envoie des messages « data » : { title, body, tag, page, chat }. C'est ce fichier qui les affiche.
+self.addEventListener('push', (event) => {
+    let payload = {};
+    try { payload = event.data ? event.data.json() : {}; } catch (error) { payload = {}; }
+    const data = { ...(payload.notification || {}), ...(payload.data || {}) };
+    if (!data.title) return;
+
+    event.waitUntil((async () => {
+        // iPhone et Mac : Safari coupe l'abonnement si une notification reçue n'est pas affichée, on l'affiche donc toujours
+        const ua = self.navigator?.userAgent || '';
+        const isSafari = /Safari/.test(ua) && !/Chrome|Chromium|CriOS|Edg|Android/.test(ua);
+        if (data.chat && data.chat === activeChatId && !isSafari) {
+            const windows = await clients.matchAll({ type: 'window', includeUncontrolled: true });
+            if (windows.some(w => w.visibilityState === 'visible')) return; // déjà en train de lire cette discussion
+        }
+        await self.registration.showNotification(data.title, {
+            body: data.body || '',
+            icon: 'icons/pointeuse-192.png',
+            badge: 'icons/pointeuse-192.png',
+            tag: data.tag || undefined,       // même discussion = la notification est remplacée, pas empilée
+            renotify: !!data.tag,
+            data: { page: data.page || '', chat: data.chat || '' },
+        });
+    })());
+});
+
+// Toucher la notification : ouvre le bon écran (appli déjà ouverte → elle y va, sinon elle démarre dessus)
+self.addEventListener('notificationclick', (event) => {
+    event.notification.close();
+    const { page = '', chat = '' } = event.notification.data || {};
+    const params = new URLSearchParams();
+    if (page) params.set('page', page);
+    if (chat) params.set('chat', chat);
+    const url = new URL(`./${params.toString() ? `?${params}` : ''}`, self.registration.scope).href;
+
+    event.waitUntil((async () => {
+        const windows = await clients.matchAll({ type: 'window', includeUncontrolled: true });
+        const open = windows.find(w => new URL(w.url).origin === self.location.origin);
+        if (open) {
+            await open.focus();
+            if (page) open.postMessage({ type: 'OPEN_PAGE', page, chat });
+            return;
+        }
+        await clients.openWindow(url);
+    })());
 });
 
 self.addEventListener('activate', (event) => {

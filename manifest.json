@@ -6,7 +6,7 @@
   "display": "standalone",
   "background_color": "#0f172a",
   "theme_color": "#0f172a",
-  "description": "Application de pointage : heures, chantiers et planning.",
+  "description": "Application de pointage pour équipes professionnelles.",
   "icons": [
     {
       "src": "./icons/pointeuse-192.png",

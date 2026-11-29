@@ -1,5 +1,7 @@
+import { rebuildDayTrips, localDateKey } from "./trips.js";
 import { collection, addDoc, serverTimestamp, query, where, orderBy, getDocs } from "https://www.gstatic.com/firebasejs/10.5.0/firebase-firestore.js";
 import { db, currentUser, pageContent, showInfoModal, getActiveProfileName } from "../app.js";
+import { getColleagueNames } from "./data-service.js";
 
 let selectedColleagues = [];
 let allColleaguesCache = [];
@@ -19,7 +21,7 @@ export async function render() {
                 <div><label for="manualStart" class="text-sm font-medium">Début</label><input id="manualStart" type="time" class="w-full border p-2 rounded mt-1" required /></div>
                 <div><label for="manualEnd" class="text-sm font-medium">Fin</label><input id="manualEnd" type="time" class="w-full border p-2 rounded mt-1" required /></div>
             </div>
-            <div>
+            <div hidden>
                 <label class="text-sm font-medium text-center block">Collègues</label>
                 <div id="manualColleaguesContainer" class="flex flex-wrap gap-2 justify-center mt-2"><p class="text-gray-500">Chargement...</p></div>
             </div>
@@ -67,12 +69,13 @@ export async function render() {
             uid: currentUser.uid, userEmail: currentUser.email, userName: getActiveProfileName() || currentUser.displayName,
             timestamp: startDateTime.toISOString(), endTime: endDateTime.toISOString(),
             chantier, notes: `(Saisie manuelle)${notes ? " " + notes : ""}`,
-            colleagues: selectedColleagues.length ? selectedColleagues : ["Seul"],
+            colleagues: [],
             createdAt: serverTimestamp()
         };
 
         try {
             await addDoc(pointagesCollectionRef, docData);
+            rebuildDayTrips(currentUser.uid, localDateKey(docData.timestamp));
             showInfoModal("Succès", "Pointage manuel enregistré !");
             manualForm.reset();
             document.getElementById('manualChantier').selectedIndex = 0;
@@ -110,16 +113,7 @@ async function loadChantiersIntoSelect() {
 async function loadColleaguesForSelection() {
     const container = document.getElementById("manualColleaguesContainer");
     try {
-        const colleaguesQuery = query(collection(db, "colleagues"), orderBy("name"));
-        const colleaguesSnapshot = await getDocs(colleaguesQuery);
-        const colleagueNames = colleaguesSnapshot.docs.map(doc => doc.data().name);
-
-        const usersQuery = query(collection(db, "users"), where("status", "==", "approved"), orderBy("displayName"));
-        const usersSnapshot = await getDocs(usersQuery);
-        const userNames = usersSnapshot.docs.map(doc => doc.data().displayName);
-        
-        const uniqueNames = [...new Set([...colleagueNames, ...userNames])];
-        allColleaguesCache = uniqueNames.sort((a, b) => a.localeCompare(b));
+        allColleaguesCache = await getColleagueNames();
         
         selectedColleagues = [];
         renderColleaguesSelection();
