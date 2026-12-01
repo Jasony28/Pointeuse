@@ -1,5 +1,13 @@
 export const updatesLog = [
     {
+        version: 'v2.5.5',
+        date: '1er décembre 2026',
+        changes: [
+            "**Planning et chantiers des Petites Fées** : comme dans la Pointeuse LPF, les passages confirmés des 6 prochaines semaines arrivent chaque soir (vers 19 h) dans la Planification, et les lieux arrivent dans Chantiers avec leur fiche (adresse, durée, heure habituelle, accès…) et la pastille 🧚 Petites Fées. L'équipe s'assigne ici, comme d'habitude.",
+            "**Admin - Chantiers** : les chantiers sans GPS sont localisés automatiquement.",
+        ]
+    },
+    {
         version: 'v2.5.4',
         date: '25 novembre 2026',
         changes: [
