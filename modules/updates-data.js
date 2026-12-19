@@ -1,5 +1,13 @@
 export const updatesLog = [
     {
+        version: 'v2.5.6',
+        date: '19 décembre 2026',
+        changes: [
+            "**Connexion** : le message d'erreur donne maintenant la vraie raison (trop de tentatives, pas de réseau, compte désactivé…) au lieu d'afficher « mot de passe incorrect » à chaque fois.",
+            "**Réglages - Changer d'e-mail** : un mauvais mot de passe actuel est de nouveau signalé clairement.",
+        ]
+    },
+    {
         version: 'v2.5.5',
         date: '1er décembre 2026',
         changes: [
