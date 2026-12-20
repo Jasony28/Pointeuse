@@ -1,5 +1,12 @@
 export const updatesLog = [
     {
+        version: 'v2.5.7',
+        date: '20 décembre 2026',
+        changes: [
+            "**Connexion** : un bouton « Afficher » à côté du mot de passe permet de voir ce qu'on tape au lieu des points. En clair, le téléphone ne met plus de majuscule ni de correction automatique.",
+        ]
+    },
+    {
         version: 'v2.5.6',
         date: '19 décembre 2026',
         changes: [
