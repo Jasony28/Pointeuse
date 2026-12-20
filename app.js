@@ -1,7 +1,7 @@
 import { updatesLog } from './modules/updates-data.js';
 import { installNativeFileSaving } from './modules/native-files.js';
 
-const APP_VERSION = 'v2.5.6';
+const APP_VERSION = 'v2.5.7';
 
 // Appli Android / iPhone : PDF et CSV proposés dans le menu « Partager » du téléphone
 installNativeFileSaving();
@@ -742,6 +742,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const loginForm = document.getElementById('login-form');
     const registerForm = document.getElementById('register-form');
     const resetForm = document.getElementById('reset-form');
+    setupPasswordToggles(['login-password', 'register-password']);
 
     document.getElementById('show-register-link').onclick = (e) => { e.preventDefault(); showAuthForm('register-form'); };
     document.getElementById('show-reset-link').onclick = (e) => { e.preventDefault(); showAuthForm('reset-form'); };
@@ -1569,4 +1570,39 @@ export function isActiveProfile(name) {
 export function switchProfile() {
     localStorage.removeItem('currentProfileName');
     renderProfileSelection(currentUser);
+}
+
+// Bouton « Afficher / Masquer » sur les champs mot de passe : on voit ce qu'on tape au lieu des points.
+// Affiché en clair, le clavier du téléphone ne doit ni mettre de majuscule ni corriger le mot de passe.
+function setupPasswordToggles(ids) {
+    ids.forEach(id => {
+        const input = document.getElementById(id);
+        if (!input || input.dataset.toggle) return;
+        input.dataset.toggle = '1';
+        input.setAttribute('autocapitalize', 'none');
+        input.setAttribute('autocorrect', 'off');
+        input.spellcheck = false;
+        const wrap = document.createElement('div');
+        wrap.className = 'pw-toggle-wrap';
+        input.parentNode.insertBefore(wrap, input);
+        wrap.appendChild(input);
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'pw-toggle-btn';
+        const sync = () => {
+            const shown = input.type === 'text';
+            btn.textContent = shown ? 'Masquer' : 'Afficher';
+            btn.setAttribute('aria-label', shown ? 'Masquer le mot de passe' : 'Afficher le mot de passe');
+            btn.setAttribute('aria-pressed', String(shown));
+        };
+        btn.onclick = () => {
+            input.type = input.type === 'password' ? 'text' : 'password';
+            sync();
+            input.focus();
+        };
+        // Repasse en points à l'envoi du formulaire (le gestionnaire de mots de passe l'enregistre mieux)
+        input.form?.addEventListener('submit', () => { input.type = 'password'; sync(); });
+        sync();
+        wrap.appendChild(btn);
+    });
 }
