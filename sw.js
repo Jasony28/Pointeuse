@@ -4,7 +4,7 @@ const { precaching, routing, strategies, core } = workbox;
 core.setCacheNameDetails({ prefix: 'pointeuse-cache' });
 
 // Version synchronisée avec app.js
-const APP_VERSION = 'v2.5.7'; // <--- À changer à chaque nouvelle version (avec app.js)
+const APP_VERSION = 'v2.6.0'; // <--- À changer à chaque nouvelle version (avec app.js)
 
 precaching.precacheAndRoute([
     { url: './', revision: APP_VERSION },
@@ -63,6 +63,10 @@ precaching.precacheAndRoute([
     { url: 'modules/user-history.js', revision: APP_VERSION },
     { url: 'modules/user-leave.js', revision: APP_VERSION },
     { url: 'modules/user-stats.js', revision: APP_VERSION },
+    { url: 'modules/user-retrospective.js', revision: APP_VERSION },
+    { url: 'modules/retrospective-stats.js', revision: APP_VERSION },
+    { url: 'modules/retrospective-view.js', revision: APP_VERSION },
+    { url: 'modules/retro-banner.js', revision: APP_VERSION },
     { url: 'modules/user-chat.js', revision: APP_VERSION },
     { url: 'modules/diagnostic.js', revision: APP_VERSION },
     { url: 'modules/chat-keys.js', revision: APP_VERSION },

@@ -1,5 +1,13 @@
 export const updatesLog = [
     {
+        version: 'v2.6.0',
+        date: '21 décembre 2026',
+        changes: [
+            "**Nouvelle page « Rétrospective »** (menu) : votre année de travail depuis décembre 2025 en chiffres. Une story plein écran, lancée d'office à la première ouverture (heures, mois record, chantier n°1, binôme de l'année, km, records, votre profil), puis un tableau de bord complet : heures par mois, calendrier de l'année, top chantiers, jour × heure, collègues, kilomètres, records, la course de l'année, les moments forts et les 4 saisons.",
+            "**Rétrospective à portée de main** : une carte « Ta rétrospective est prête » en haut du Planning. Sur un compte partagé, chaque profil a sa propre rétrospective. Pour l'admin, la carte du tableau de bord ouvre la rétrospective de l'équipe, avec le classement.",
+        ]
+    },
+    {
         version: 'v2.5.7',
         date: '20 décembre 2026',
         changes: [

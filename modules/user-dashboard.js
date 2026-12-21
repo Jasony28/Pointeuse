@@ -1,5 +1,6 @@
 import { collection, query, where, orderBy, getDocs, doc, getDoc, addDoc, serverTimestamp, updateDoc, limit, onSnapshot } from "https://www.gstatic.com/firebasejs/10.5.0/firebase-firestore.js";
 import { db, currentUser, pageContent, showInfoModal, navigateTo } from "../app.js";
+import { retroBannerHTML, bindRetroBanner } from "./retro-banner.js";
 import { getWeekDateRange, formatMilliseconds } from "./utils.js";
 import { getActiveChantiers } from "./data-service.js";
 import { getUnreadRetours } from './retours-clients.js';
@@ -34,6 +35,7 @@ export async function render() {
                 </button>
             </div>
 
+            ${retroBannerHTML()}
             <div id="missed-pointage-suggestions" class="space-y-4"></div>
             <div id="unread-messages-container" class="hidden transform transition-all duration-300 hover:scale-[1.01] cursor-pointer"></div>
             
@@ -135,6 +137,7 @@ export async function render() {
             </div>
         </div>
     `;
+    bindRetroBanner(pageContent);
 
     pageContent.onclick = (e) => {
         // --- SÉCURITÉ POUR BLOQUER LES PROFILS "EXTRA" OU "NE PAS UTILISER" ---
